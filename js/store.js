@@ -134,7 +134,7 @@ export function fitsAge(cat, age) {
 export async function addResult(user, fid, aid, x) {
   const b = fb.writeBatch(fb.db);
   b.set(F("taken", x.src), { fid, aid });
-  b.set(F("families", fid, "archers", aid, "scores", x.src), stamp(user, { kind: "tournament", name: x.name.slice(0, 120), date: x.date, division: x.c.slice(0, 60), setting: x.setting, per: x.per, rounds: x.rs, total: x.s, xs: x.x, place: x.p, of: x.of, link: x.link, src: x.src }));
+  b.set(F("families", fid, "archers", aid, "scores", x.src), stamp(user, { kind: "tournament", name: x.name.slice(0, 120), date: x.date, division: x.c.slice(0, 60), setting: x.setting, per: x.per, rounds: x.rs, total: x.s, xs: x.x, place: x.p, of: x.of, link: x.link, src: x.src, ...(x.d && x.setting === "Outdoor" && { dist: x.d }) }));
   try { await b.commit(); return true; } catch (e) { if (denied(e)) return false; throw e; }
 }
 

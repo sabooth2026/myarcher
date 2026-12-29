@@ -5,8 +5,8 @@ import { nameKey, norm, clean } from "./util.js";
 const F = (...p) => fb.doc(fb.db, ...p), C = (...p) => fb.collection(fb.db, ...p);
 const list = async (q) => (await fb.getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
 const BE = "https://resultsapi.herokuapp.com";
-export const COLS = ["Tournament", "Year", "Start", "End", "Location", "Round", "Archer", "Category", "Place", "Of", "Score", "Xs / inner", "10s", "Arrows", "Round scores", "Round max"];
-// A saved row: [round, archer, category, place, of, score, xs, 10s, arrows, round scores, round max]
+export const COLS = ["Tournament", "Year", "Start", "End", "Location", "Round", "Archer", "Category", "Place", "Of", "Score", "Xs / inner", "10s", "Arrows", "Round scores", "Round max", "Distance (m)"];
+// A saved row: [round, archer, category, place, of, score, xs, 10s, arrows, round scores, round max, distance in meters if known]
 const setting = (n) => /indoor|vegas|lancaster/i.test(n) ? "Indoor" : "Outdoor";
 // Smaller events often don't say, so the winter months count as indoor. The admin can change it before saving.
 const guess = (n, d) => /outdoor|field|target nationals|usat #/i.test(n) ? "Outdoor" : setting(n) === "Indoor" || /11|12|01|02|03/.test(d.slice(5, 7)) ? "Indoor" : "Outdoor";
@@ -38,7 +38,7 @@ export async function fromCsv(text) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw `"${name}" needs a start date like 2026-03-25.`;
     const k = `${name}|${start}`;
     if (!by.has(k)) by.set(k, { name, start, end: g(r, "End"), location: g(r, "Location"), setting: setting(name), source: "file", link: "", rows: [] });
-    by.get(k).rows.push([g(r, "Round"), g(r, "Archer"), g(r, "Category"), g(r, "Place"), g(r, "Of"), g(r, "Score"), g(r, "Xs / inner"), g(r, "10s"), g(r, "Arrows"), g(r, "Round scores"), g(r, "Round max")]);
+    by.get(k).rows.push([g(r, "Round"), g(r, "Archer"), g(r, "Category"), g(r, "Place"), g(r, "Of"), g(r, "Score"), g(r, "Xs / inner"), g(r, "10s"), g(r, "Arrows"), g(r, "Round scores"), g(r, "Round max"), g(r, "Distance (m)")]);
   }
   const out = [...by.values()];
   if (!out.length) throw "There are no results in this file.";
@@ -96,15 +96,82 @@ export async function fromLink(link, say = () => {}) {
   return [{ id: "b-" + id, name, start: day(tour.start_date), end: day(tour.end_date), location: clean(tour.location), setting: guess(name, day(tour.start_date)), source: "betweenends", link: `https://www.betweenends.com/tournament/${id}`, rows }];
 }
 
+/* ---------- Eyes on Score ---------- */
+const EOS = "https://api.eyesonscore.online";
+const eos = async (p) => {
+  let r; try { r = await fetch(EOS + p); } catch { throw "Eyes on Score isn't answering MyArcher yet. They have to approve this website's address first."; }
+  if (r.status === 404) throw "Eyes on Score says that tournament is private or isn't there."; if (!r.ok) throw `Eyes on Score answered with an error (${r.status}). Try again in a minute.`;
+  const j = await r.json(); return j && j.success !== undefined && j.data ? j.data : j;
+};
+const ymdIn = (iso, tz) => { if (!iso) return ""; try { return tz ? new Date(iso).toLocaleDateString("en-CA", { timeZone: tz }) : String(iso).slice(0, 10); } catch { return String(iso).slice(0, 10); } };
+// "50", "50 Meters" and "20 yds" become meters. Ranges, colors and numbers that aren't a usual distance are left out.
+export function meters(v) {
+  const m = /^\s*(\d{1,3})\s*(m|meters?|y|yds?|yards?)?\b\.?\s*(\(.*)?$/i.exec(String(v ?? "")); if (!m) return "";
+  const n = +m[1], u = (m[2] || "").toLowerCase(), d = u.startsWith("y") ? Math.round(n * .9144) : u || [18, 25, 30, 40, 50, 60, 70, 90].includes(n) ? n : 0;
+  return d >= 5 && d <= 100 ? String(d) : "";
+}
+const eosCache = new Map();
+export async function eyesOnScore(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), term = words.filter((w) => /[a-z]/.test(w)).sort((a, b) => b.length - a.length)[0] || words[0];
+  if (!eosCache.has(term)) {
+    const seen = new Map();
+    for (const st of ["completed", "live", "upcoming"]) for (let p = 1; p <= 5; p++) {
+      const d = await eos(`/tournaments/public?status=${st}&search=${encodeURIComponent(term)}&page=${p}&limit=20`), l = d.items || [];
+      for (const t of l) { const id = (t.source === "archive" ? "a-" : "e-") + t.id; if (!seen.has(id)) seen.set(id, { id, name: clean(t.tournamentName), start: ymdIn(t.startDate, t.source === "archive" ? "" : t.venueTimezone), location: clean(t.venue || t.clubName), phase: st }); }
+      if (l.length < 20 || p * 20 >= (d.total || 0)) break;
+    }
+    eosCache.set(term, [...seen.values()].sort((a, b) => b.start.localeCompare(a.start)));
+  }
+  return eosCache.get(term);
+}
+const top = (f) => Math.max(1, ...Object.values((f && f.points) || {}).map(Number).filter((n) => n > 0));
+const season = (name, start, rows) => { const d = rows.map((r) => +r[11]).filter(Boolean); return /outdoor/i.test(name) || d.some((x) => x >= 25) ? "Outdoor" : d.length ? "Indoor" : guess(name, start); };
+async function eosArchive(id) {
+  const d = await eos(`/archive/events/${id}/results`), ev = d.event || {}, f = ev.format || {}, days = (ev.days || []).map((x) => x.date).filter(Boolean).sort(), rows = [], hi = top(f);
+  const each = (d.groups || []).flatMap((g) => g.entries || []), max = Math.max(0, ...each.flatMap((e) => (e.days || []).map((x) => x.total || 0)));
+  // The archive keeps one total per day. A day can hold one round or all of them, so the scores decide which.
+  const one = (f.endsPerRound || 0) * (f.arrowsPerEnd || 0) * hi, per = !one ? 0 : max <= one ? one : one * Math.max(f.rounds || 1, Math.ceil(max / one));
+  for (const g of d.groups || []) for (const e of g.entries || []) {
+    const name = clean(e.name), rs = (e.days || []).map((x) => x.total || 0).filter(Boolean), tc = Object.fromEntries((f.tiebreaks || []).map((t, i) => [t.key, (e.tieCounts || [])[i]])), of = String(g.archerCount || g.entries.length), dist = meters(g.distance);
+    if (!name) continue;
+    rows.push(["Qualification", name, clean(g.label), e.place && e.total ? ord(e.place) : "", of, e.total ? String(e.total) : "", tc.X == null ? "" : String(tc.X), tc["10"] == null ? "" : String(tc["10"]), per ? String(per / hi * rs.length) : "", rs.join(" + "), per ? String(per) : "", dist]);
+    if (e.finalPlace) rows.push(["Final placings (elimination brackets)", name, clean(g.label), ord(e.finalPlace), "", "", "", "", "", "", "", dist]);
+  }
+  return { name: clean(ev.name), start: days[0] || "", end: days.at(-1) || "", location: clean(ev.venue), rows };
+}
+async function eosLive(id) {
+  const d = await eos(`/tournaments/${id}/scoreboard`), t = d.tournament || {}, hi = top(t.scoring), rows = [], tz = t.venueTimezone;
+  const all = (d.standings || []).flatMap((g) => g.archers || []), ends = new Map();
+  for (const a of all) for (const e of a.ends || []) ends.set(e.round, Math.max(ends.get(e.round) || 0, e.end || 0));
+  const per = Math.max(0, ...ends.values()) * (t.arrowsPerEnd || 0) * hi;
+  for (const g of d.standings || []) {
+    const cat = [g.division?.name, g.bowClass?.name, g.gender && g.gender !== "MIXED" ? g.gender[0] + g.gender.slice(1).toLowerCase() : ""].map(clean).filter(Boolean).join(" · ");
+    for (const a of g.archers || []) {
+      const r = new Map(); let n = 0; for (const e of a.ends || []) { r.set(e.round, (r.get(e.round) || 0) + (e.total || 0)); n += (e.arrows || []).length; }
+      const name = clean(`${a.firstName || ""} ${a.lastName || ""}`); if (!name) continue;
+      rows.push(["Qualification", name, cat, n && a.rank ? ord(a.rank) : "", String(g.archers.length), n ? String(a.totalScore || 0) : "", String(a.xCount ?? ""), String(a.tenCount ?? ""), String(n), [...r].sort((p, q) => p[0] - q[0]).map((x) => x[1]).join(" + "), per ? String(per) : "", meters(a.distance)]);
+    }
+  }
+  const start = ymdIn(t.startDate, tz);
+  return { name: clean(t.tournamentName), start, end: ymdIn(t.closeDate, tz) || start, location: clean(t.venue), rows, setting: /^(indoor|outdoor)$/i.test(t.gameType || "") ? t.gameType[0].toUpperCase() + t.gameType.slice(1).toLowerCase() : "" };
+}
+// Reads one tournament by its saved ID: b- BetweenEnds, e- Eyes on Score, a- Eyes on Score archive.
+export async function fetchOne(id, say) {
+  const n = id.slice(2); if (id[0] === "b") return fromLink(`https://www.betweenends.com/tournament/${n}`, say);
+  const t = await (id[0] === "a" ? eosArchive(n) : eosLive(n));
+  if (!t.rows.some((r) => r[5])) throw "There are no scores on that tournament yet."; if (!t.name || !t.start) throw "That tournament has no name or date, so it can't be saved.";
+  return [{ ...t, id, setting: t.setting || season(t.name, t.start, t.rows), source: "eyesonscore", link: "" }];
+}
+
 // Every tournament BetweenEnds lists, newest first. Read once per visit.
 let listed = null;
 export async function betweenEnds() {
-  if (!listed) listed = (await get("/tournaments")).filter((t) => t.id && t.tournament_name).map((t) => ({ id: String(t.id), name: clean(t.tournament_name), start: String(t.start_date || "").slice(0, 10), location: clean(t.location) })).sort((a, b) => b.start.localeCompare(a.start));
+  if (!listed) listed = (await get("/tournaments")).filter((t) => t.id && t.tournament_name).map((t) => ({ id: "b-" + t.id, name: clean(t.tournament_name), start: String(t.start_date || "").slice(0, 10), location: clean(t.location) })).sort((a, b) => b.start.localeCompare(a.start));
   return listed;
 }
 // Every word has to be in the name, place or date.
 export const matches = (t, q) => { const all = [t.name, t.location, t.start, t.start ? new Date(t.start + "T12:00").toLocaleDateString("en-US", { month: "long" }) : ""].join(" ").toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => all.includes(w)); };
-export const savedAs = (t, have) => have.find((h) => h.id === "b-" + t.id) || have.find((h) => norm(h.name) === norm(t.name) && h.start === t.start);
+export const savedAs = (t, have) => have.find((h) => h.id === t.id) || have.find((h) => norm(h.name) === norm(t.name) && h.start === t.start);
 
 /* ---------- Building the lookup ---------- */
 const isTeam = (r) => r[1].includes("["), namesIn = (r) => isTeam(r) ? r[1].replace(/^[^[]*\[|\].*$/gs, "").split("&") : [r[1]], repeat = (r) => /^final placings|finals rankings|team/i.test(r[0]);
@@ -117,7 +184,8 @@ export function usable(r) {
   const n = +r[8], per = +r[10] || (n && n % all.length === 0 ? n / all.length * 10 : 300);
   if (per < 10 || per > 1440 || rs.some((v) => v > per)) return null;
   const num = (v) => /^\d+$/.test(v) ? Math.min(+v, 9999) : null, pl = /^(\d+)(st|nd|rd|th)$/.exec(r[3]);
-  return { c: r[2], s, rs, per, x: r[6] === "" ? null : num(r[6]) > 999 ? null : num(r[6]), p: pl ? +pl[1] : null, of: num(r[4]) };
+  const d = +r[11];
+  return { ...(d >= 5 && d <= 100 && { d }), c: r[2], s, rs, per, x: r[6] === "" ? null : num(r[6]) > 999 ? null : num(r[6]), p: pl ? +pl[1] : null, of: num(r[4]) };
 }
 export async function lookup(tours, skip = new Set()) {
   const keys = new Map(), out = new Map();
@@ -198,7 +266,7 @@ export async function removeTournament(t, say) {
 const cell = (v) => { v = String(v ?? ""); if (/^[=+@\t]|^-\D/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
 export async function csvOf(ts, say = () => {}) {
   const out = [COLS.join(",")];
-  for (const [i, t] of ts.entries()) { say(`Reading ${i + 1} of ${ts.length} tournaments…`); for (const r of await rowsOf(t.id)) out.push([t.name, t.start.slice(0, 4), t.start, t.end, t.location, ...r].map(cell).join(",")); }
+  for (const [i, t] of ts.entries()) { say(`Reading ${i + 1} of ${ts.length} tournaments…`); for (const r of await rowsOf(t.id)) out.push([t.name, t.start.slice(0, 4), t.start, t.end, t.location, ...r, ...Array(Math.max(0, 12 - r.length)).fill("")].map(cell).join(",")); }
   return "\uFEFF" + out.join("\n") + "\n";
 }
 // Finds a name in every saved tournament. Removing it also keeps it out of later files.
