@@ -1,0 +1,54 @@
+// Run: npx firebase emulators:exec --only firestore --project demo-myarcher "node tests/rules.test.mjs"
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
+import { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, query, where, serverTimestamp } from "firebase/firestore";
+const env = await initializeTestEnvironment({ projectId: "demo-myarcher", firestore: { rules: readFileSync("firestore.rules", "utf8"), host: "127.0.0.1", port: 8080 } });
+const as = (u, v = true) => env.authenticatedContext(u, { email: `${u}@example.com`, email_verified: v }).firestore();
+const norm = (s) => s.toLowerCase().replace(/[\s\p{P}]+/gu, ""), key = (f, l, b) => createHash("sha256").update(`${norm(f)}|${norm(l)}|${b}`).digest("hex");
+let bad = 0; const t = async (n, p) => { try { await p; console.log("PASS", n); } catch (e) { bad++; console.log("FAIL", n, e.message); } };
+const family = (db, u, x = {}) => { const b = writeBatch(db), s = serverTimestamp(); b.set(doc(db, "families", u), { ownerName: u, ownerEmail: `${u}@example.com`, status: "ok", lastKeys: [], note: "", adminMsg: "", consentAt: s, consentVersion: "1", createdAt: s, ...x }); b.set(doc(db, "families", u, "members", u), { name: u, email: `${u}@example.com`, role: "owner", archerId: "", inviteId: "", joinedAt: s }); return b.commit(); };
+const kid = (f, l, b, x = {}) => ({ first: f, last: l, birthday: b, state: "Texas", bow: "Compound", nums: {}, goal: {}, status: "ok", holdReason: "", claimKey: key(f, l, b), createdAt: serverTimestamp(), ...x });
+const add = (db, u, id, k, { first, claim = true, review } = {}) => { const b = writeBatch(db); b.set(doc(db, "families", u, "archers", id), k); if (claim) b.set(doc(db, "claims", k.claimKey), { fid: u, aid: id }); if (first) b.update(doc(db, "families", u), { lastKeys: [norm(k.last)] }); if (review) b.update(doc(db, "families", u), { status: "review", flaggedAt: serverTimestamp() }); return b.commit(); };
+const score = (u, x = {}) => ({ kind: "tournament", name: "Shoot", date: "2026-01-02", division: "U15", setting: "Indoor", per: 300, rounds: [280, 281], total: 561, xs: 3, place: null, of: null, link: "", by: u, at: serverTimestamp(), ...x });
+await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "admins", "boss"), {}));
+const ann = as("ann"), bob = as("bob"), boss = as("boss"), out = env.unauthenticatedContext().firestore();
+
+await t("unconfirmed email can't start a family", assertFails(family(as("ann", false), "ann")));
+await t("can't start already approved for names", assertFails(family(ann, "ann", { lastKeys: ["x"] })));
+await t("start a family", assertSucceeds(family(ann, "ann"))); await family(bob, "bob");
+await t("can't make a family for someone else", assertFails(setDoc(doc(bob, "families", "zed"), { ownerName: "z" })));
+await t("first archer", assertSucceeds(add(ann, "ann", "a1", kid("Jo", "O'Neil", "2012-05-05"), { first: true })));
+await t("same last name, other spelling", assertSucceeds(add(ann, "ann", "a2", kid("Al", "oneil", "2016-01-01"))));
+await t("archer needs a claim", assertFails(add(ann, "ann", "a3", kid("Bo", "ONeil", "2015-01-01"), { claim: false })));
+await t("wrong claim key refused", assertFails(add(ann, "ann", "a3", kid("Bo", "ONeil", "2015-01-01", { claimKey: "x" }))));
+await t("different last name can't be added directly", assertFails(add(ann, "ann", "a3", kid("Sky", "Rivers", "2013-01-01"))));
+await t("claimed archer can't be added again", assertFails(add(bob, "bob", "b1", kid("jo", "ONEIL", "2012-05-05"), { first: true })));
+await t("claims are secret", assertFails(getDoc(doc(bob, "claims", key("Jo", "O'Neil", "2012-05-05")))));
+await t("save a score", assertSucceeds(setDoc(doc(ann, "families/ann/archers/a1/scores/s1"), score("ann"))));
+await t("bad link refused", assertFails(setDoc(doc(ann, "families/ann/archers/a1/scores/s2"), score("ann", { link: "javascript:x" }))));
+await t("impossible total refused", assertFails(setDoc(doc(ann, "families/ann/archers/a1/scores/s2"), score("ann", { total: 601 }))));
+await t("can't rename an archer", assertFails(updateDoc(doc(ann, "families/ann/archers/a1"), { first: "Zed" })));
+await t("can change bow", assertSucceeds(updateDoc(doc(ann, "families/ann/archers/a1"), { bow: "Recurve" })));
+for (const [n, db] of [["another family", bob], ["signed-out visitor", out]]) {
+  await t(`${n} can't read the family`, assertFails(getDoc(doc(db, "families/ann")))); await t(`${n} can't read an archer`, assertFails(getDoc(doc(db, "families/ann/archers/a1"))));
+  await t(`${n} can't read scores`, assertFails(getDocs(collection(db, "families/ann/archers/a1/scores")))); await t(`${n} can't list families`, assertFails(getDocs(collection(db, "families"))));
+  await t(`${n} can't write scores`, assertFails(setDoc(doc(db, "families/ann/archers/a1/scores/s9"), score("bob"))));
+}
+await t("can't join without an invite", assertFails(setDoc(doc(bob, "families/ann/members/bob"), { name: "b", email: "bob@example.com", role: "parent", archerId: "", inviteId: "none", joinedAt: serverTimestamp() })));
+const inv = (x) => ({ fid: "ann", email: "teen@example.com", role: "archer", archerId: "a1", archerName: "Jo", familyName: "Ann", createdAt: serverTimestamp(), ...x });
+await t("under 13 can't be invited", assertFails(setDoc(doc(ann, "invites/i0"), inv({ archerId: "a2" }))));
+await t("13 and up can be invited", assertSucceeds(setDoc(doc(ann, "invites/i1"), inv())));
+await t("can't invite into another family", assertFails(setDoc(doc(bob, "invites/i2"), inv())));
+const teen = as("teen"), join = (role, db = teen, who = "teen") => { const b = writeBatch(db); b.set(doc(db, "families/ann/members", who), { name: "T", email: `${who}@example.com`, role, archerId: role === "archer" ? "a1" : "", inviteId: "i1", joinedAt: serverTimestamp() }); b.delete(doc(db, "invites/i1")); return b.commit(); };
+await t("invitee finds the invite", assertSucceeds(getDocs(query(collection(teen, "invites"), where("email", "==", "teen@example.com")))));
+await t("someone else can't use the invite", assertFails(join("archer", bob, "bob"))); await t("archer can't join as a parent", assertFails(join("parent"))); await t("archer joins", assertSucceeds(join("archer")));
+await t("archer sees own profile", assertSucceeds(getDoc(doc(teen, "families/ann/archers/a1")))); await t("archer can't see a sibling", assertFails(getDoc(doc(teen, "families/ann/archers/a2")))); await t("archer can't list siblings", assertFails(getDocs(collection(teen, "families/ann/archers"))));
+await t("different last name goes on hold", assertSucceeds(add(ann, "ann", "a3", kid("Sky", "Rivers", "2013-01-01", { status: "hold", holdReason: "name" }), { claim: false, review: true })));
+await t("adding is paused in review", assertFails(add(ann, "ann", "a4", kid("Cy", "ONeil", "2014-01-01")))); await t("scores are paused in review", assertFails(setDoc(doc(ann, "families/ann/archers/a1/scores/s3"), score("ann"))));
+await t("owner can't clear a review", assertFails(updateDoc(doc(ann, "families/ann"), { status: "ok" }))); await t("owner can't approve a held archer", assertFails(updateDoc(doc(ann, "families/ann/archers/a3"), { status: "ok" }))); await t("owner can send a note", assertSucceeds(updateDoc(doc(ann, "families/ann"), { note: "hi" })));
+await t("nobody can make themselves admin", assertFails(setDoc(doc(ann, "admins/ann"), {}))); await t("admin lists reviews", assertSucceeds(getDocs(query(collection(boss, "families"), where("status", "==", "review"))))); await t("admin clears a review", assertSucceeds(updateDoc(doc(boss, "families/ann"), { status: "ok" })));
+await t("visitor sends a message", assertSucceeds(setDoc(doc(out, "contact/m1"), { name: "V", email: "v@example.com", topic: "Hi", message: "Hello", uid: "", done: false, at: serverTimestamp() }))); await t("families can't read messages", assertFails(getDoc(doc(ann, "contact/m1"))));
+await t("claim can't be released while the archer stays", assertFails(deleteDoc(doc(ann, "claims", key("Al", "oneil", "2016-01-01")))));
+await t("delete an archer and release the claim", assertSucceeds((() => { const b = writeBatch(ann); b.delete(doc(ann, "families/ann/archers/a2")); b.delete(doc(ann, "claims", key("Al", "oneil", "2016-01-01"))); return b.commit(); })()));
+await env.cleanup(); console.log(bad ? `${bad} FAILED` : "ALL PASSED"); process.exit(bad ? 1 : 0);

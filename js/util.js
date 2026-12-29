@@ -1,0 +1,34 @@
+export const $ = (s, r = document) => r.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
+const out = (v) => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(out).join("") : v === false || v == null ? "" : esc(v);
+// html`...` escapes everything that is put in it, except other html`...` pieces.
+export const html = (t, ...v) => new Raw(t.reduce((a, s, i) => a + s + (i < v.length ? out(v[i]) : ""), ""));
+export const norm = (s) => String(s).toLowerCase().replace(/[\s\p{P}]+/gu, "");
+export const clean = (s) => String(s ?? "").trim().replace(/\s+/g, " ");
+export async function claimKey(first, last, birthday) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${norm(first)}|${norm(last)}|${birthday}`));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+export const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-"); };
+export const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+export const nice = (s, o = { month: "short", day: "numeric", year: "numeric" }) => s ? parse(s).toLocaleDateString("en-US", o) : "";
+export const ageOn = (b, on = today()) => Math.floor((+on.replaceAll("-", "") - +b.replaceAll("-", "")) / 10000);
+export function ageClass(b) {
+  const a = new Date().getFullYear() - +b.slice(0, 4);
+  return a <= 12 ? "U13" : a <= 14 ? "U15" : a <= 17 ? "U18" : a <= 20 ? "U21" : a >= 70 ? "70+" : a >= 60 ? "60+" : a >= 50 ? "50+" : "Senior";
+}
+export const divisionOf = (a) => `${ageClass(a.birthday)} ${a.bow.toLowerCase()}`;
+export const place = (n) => { const v = n % 100; return n + (["th", "st", "nd", "rd"][(v - 20) % 10] || ["th", "st", "nd", "rd"][v] || "th") + " place"; };
+export const STATES = "Alabama,Alaska,Arizona,Arkansas,California,Colorado,Connecticut,Delaware,District of Columbia,Florida,Georgia,Hawaii,Idaho,Illinois,Indiana,Iowa,Kansas,Kentucky,Louisiana,Maine,Maryland,Massachusetts,Michigan,Minnesota,Mississippi,Missouri,Montana,Nebraska,Nevada,New Hampshire,New Jersey,New Mexico,New York,North Carolina,North Dakota,Ohio,Oklahoma,Oregon,Pennsylvania,Rhode Island,South Carolina,South Dakota,Tennessee,Texas,Utah,Vermont,Virginia,Washington,West Virginia,Wisconsin,Wyoming,Outside the US".split(",");
+export const BOWS = ["Compound", "Recurve", "Barebow", "Bowhunter", "Longbow"];
+export const PINS = [["Green star", "#1E7B3A"], ["Purple star", "#6B2D8F"], ["Grey star", "#8A959E"], ["White star", "#FFFFFF"], ["Black star", "#111111"], ["Blue star", "#3F9BE0"], ["Red star", "#D3122F"], ["Yellow star", "#F5D90A"], ["6 Gold", "#E9B400"], ["Indoor 300", "#0A5FA8"], ["Bronze", "#B87345"], ["Silver", "#BFC5CA"], ["Gold", "#D4A72C"]];
+export const TOPICS = ["Someone else added my archer", "My account is under review", "A name or birthday is wrong", "Something is not working", "Remove my information", "Something else"];
+export const options = (list, cur) => list.map((x) => { const [v, l] = Array.isArray(x) ? x : [x, x]; return html`<option value="${v}"${String(v) === String(cur) ? new Raw(" selected") : ""}>${l}</option>`; });
+export function field(name, label, { type = "text", value = "", hint = "", attrs = "", opts } = {}) {
+  const id = "f-" + name;
+  return html`<div class="field"><label for="${id}">${label}</label>${opts ? html`<select id="${id}" name="${name}">${options(opts, value)}</select>`
+    : type === "textarea" ? html`<textarea id="${id}" name="${name}" ${new Raw(attrs)}>${value}</textarea>`
+    : html`<input id="${id}" name="${name}" type="${type}" value="${value}" ${new Raw(attrs)}>`}${hint && html`<p class="hint">${hint}</p>`}</div>`;
+}
+export const raw = (s) => new Raw(s);
