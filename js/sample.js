@@ -1,6 +1,6 @@
 // Made-up data for the sample profile, kept in memory. Works like the few Firebase calls the site uses.
 // Every name here is invented.
-import { claimKey } from "./util.js";
+import { claimKey, nameKey } from "./util.js";
 const T = new Map(), q0 = new URLSearchParams(location.search), mode = q0.get("sample");
 const TS = () => ({ seconds: Math.floor(Date.now() / 1000), toDate: () => new Date() });
 const snap = (path) => ({ id: path.split("/").pop(), exists: () => T.has(path), data: () => structuredClone(strip(T.get(path))) });
@@ -14,16 +14,19 @@ export const where = (f, _, v) => (d) => d[f] === v;
 export const serverTimestamp = TS;
 export const getDoc = async (r) => snap(r.path);
 export const getDocs = async (c) => ({ docs: [...T.keys()].filter((k) => k.startsWith(c.path + "/") && k.split("/").length === c.path.split("/").length + 1).filter((k) => (c.w || []).every((f) => f(T.get(k)))).map(snap) });
-export const setDoc = async (r, v) => { T.set(r.path, v); };
-export const updateDoc = async (r, v) => { if (!T.has(r.path)) throw { code: "not-found" }; T.set(r.path, { ...T.get(r.path), ...v }); };
+const DEL = Symbol("delete");
+export const deleteField = () => DEL;
+const merge = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b)) { if (v === DEL) delete o[k]; else o[k] = v && typeof v === "object" && !Array.isArray(v) && !v.toDate ? merge(o[k] || {}, v) : v; } return o; };
+export const setDoc = async (r, v, o) => { T.set(r.path, o && o.merge ? merge(T.get(r.path) || {}, v) : v); };
+export const updateDoc = async (r, v) => { if (!T.has(r.path)) throw { code: "not-found" }; const o = structuredClone(strip(T.get(r.path))); for (const [k, x] of Object.entries(v)) { const p = k.split("."); let t = o; while (p.length > 1) t = t[p.shift()] ||= {}; if (x === DEL) delete t[p[0]]; else t[p[0]] = x; } T.set(r.path, o); };
 export const deleteDoc = async (r) => { T.delete(r.path); };
 export const writeBatch = () => {
   const ops = [];
   return {
-    set: (r, v) => ops.push(["s", r, v]), update: (r, v) => ops.push(["u", r, v]), delete: (r) => ops.push(["d", r]),
+    set: (r, v, o) => ops.push(["s", r, v, o]), update: (r, v) => ops.push(["u", r, v]), delete: (r) => ops.push(["d", r]),
     commit: async () => {
-      if (mode !== "admin" && ops.some(([o, r]) => o === "s" && r.path.startsWith("claims/") && T.has(r.path))) throw { code: "permission-denied" };
-      for (const [o, r, v] of ops) await (o === "s" ? setDoc(r, v) : o === "u" ? updateDoc(r, v) : deleteDoc(r));
+      if (mode !== "admin" && ops.some(([o, r]) => o === "s" && /^(claims|taken)\//.test(r.path) && T.has(r.path))) throw { code: "permission-denied" };
+      for (const [o, r, v, x] of ops) await (o === "s" ? setDoc(r, v, x) : o === "u" ? updateDoc(r, v) : deleteDoc(r));
     }
   };
 };
@@ -55,6 +58,11 @@ if (mode !== "fresh") {
   const S = [["tournament", "Sample Spring Indoor", `${Y}-03-07`, [285, 286], 41, 2, 18], ["practice", "Practice", `${Y}-02-18`, [283], 24], ["tournament", "Sample State Indoor", `${Y}-01-24`, [279, 279], 30, 5, 22], ["tournament", "Example Winter Open", `${Y - 1}-12-06`, [270, 270], 22, 4, 16], ["practice", "Practice", `${Y - 1}-11-15`, [271], 12], ["practice", "Practice", `${Y - 1}-10-11`, [268], 11], ["practice", "Practice", `${Y - 1}-09-20`, [262], 9]];
   S.forEach(([kind, name, date, rounds, xs, place = null, of = null], i) => T.set(`families/alex/archers/riley/scores/s${i}`, { kind, name, date, rounds, total: rounds.reduce((a, b) => a + b, 0), xs, place, of, division: "U15 compound", setting: "Indoor", per: 300, link: "", by: "alex" }));
   [["Red star", "Indoor", `${Y - 1}-11-15`], ["Blue star", "Outdoor", `${Y - 1}-06-08`], ["White star", "Indoor", `${Y - 1}-03-02`]].forEach(([pin, setting, date], i) => T.set(`families/alex/archers/riley/pins/p${i}`, { pin, setting, date, by: "alex" }));
+}
+{
+  const X = [["Sample Target Nationals", `${Y}-07-22`, "Outdoor", "Compound U15 Men", [330, 332], 662, 11, 9, 64], ["Sample Indoor Nationals", `${Y}-01-02`, "Indoor", "Compound U15 Men", [284, 286, 285, 287], 1142, 60, 12, 88], ["Example Winter Classic", `${Y}-03-25`, "Indoor", "Compound Youth Male", [287, 288, 289], 864, 44, 21, 130], ["Example Old Classic", `${Y - 1}-01-10`, "Indoor", "Recurve U15 Men", [240, 248], 488, 5, 30, 41], ["Example Kids Cup", `${Y}-02-10`, "Indoor", "Compound U13 Men", [200, 210], 410, 2, 3, 9]], t = {};
+  X.forEach(([name, start, setting, c, rs, s, x, p, of], i) => { T.set(`tournaments/s${i}`, { name, start, end: start, location: "Sample City", setting, source: "file", link: "", rows: 1, people: 1, usable: 1, load: "" }); T.set(`tournaments/s${i}/parts/000`, { rows: JSON.stringify([["Qualification", "Riley Sample", c, `${p}th`, String(of), String(s), String(x), "", "", rs.join(" + "), setting === "Indoor" ? "300" : "360"]]) }); t[`s${i}`] = JSON.stringify([{ c, s, rs, per: setting === "Indoor" ? 300 : 360, x, p, of }]); });
+  T.set(`results/${await nameKey("Riley Sample")}`, { t });
 }
 await kid("drew0", "casey0", "Casey", "Placeholder", "2012-03-04", "Recurve"); fam("drew0", "Kim Example", { lastKeys: ["placeholder"] });
 if (mode === "admin") {

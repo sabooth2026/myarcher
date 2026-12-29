@@ -46,7 +46,8 @@ service cloud.firestore {
     match /users/{uid} {
       allow read, delete: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['fids']) && request.resource.data.fids is list && request.resource.data.fids.size() <= 10;
+        && request.resource.data.keys().hasOnly(['fids', 'look']) && request.resource.data.fids is list && request.resource.data.fids.size() <= 10
+        && (!('look' in request.resource.data) || request.resource.data.look.keys().hasOnly(['fid', 'aid']));
     }
 
     match /families/{fid} {
@@ -111,10 +112,17 @@ service cloud.firestore {
         }
         match /scores/{sid} {
           function n(v, hi) { return v == null || (v is int && v >= 0 && v <= hi); }
+          function src(d) { return d.get('src', ''); }
+          function takenPath(s) { return /databases/$(db)/documents/taken/$(s); }
           allow read: if canSee(fid, aid) || isAdmin();
-          allow delete: if canSee(fid, aid) || isAdmin() || (signedIn() && request.auth.uid == fid);
-          allow create, update: if canWrite()
-            && request.resource.data.keys().hasOnly(['kind', 'name', 'date', 'division', 'setting', 'per', 'rounds', 'total', 'xs', 'place', 'of', 'link', 'by', 'at'])
+          // Deleting a score that came from the saved results also frees that result.
+          allow delete: if (canSee(fid, aid) || isAdmin() || (signedIn() && request.auth.uid == fid))
+            && (src(resource.data) == '' || !existsAfter(takenPath(src(resource.data))));
+          allow create: if okScore() && (src(request.resource.data) == ''
+            || (src(request.resource.data) == sid && getAfter(takenPath(sid)).data == { 'fid': fid, 'aid': aid }));
+          allow update: if okScore() && src(resource.data) == '' && src(request.resource.data) == '';
+          function okScore() { return canWrite()
+            && request.resource.data.keys().hasOnly(['kind', 'name', 'date', 'division', 'setting', 'per', 'rounds', 'total', 'xs', 'place', 'of', 'link', 'by', 'at', 'src'])
             && request.resource.data.kind in ['tournament', 'practice'] && str(request.resource.data.name, 1, 120)
             && ymd(request.resource.data.date) && str(request.resource.data.division, 0, 60)
             && request.resource.data.setting in ['Indoor', 'Outdoor'] && request.resource.data.per is int
@@ -123,7 +131,7 @@ service cloud.firestore {
             && request.resource.data.total is int && request.resource.data.total >= 0 && request.resource.data.total <= request.resource.data.per * request.resource.data.rounds.size()
             && n(request.resource.data.xs, 999) && n(request.resource.data.place, 9999) && n(request.resource.data.of, 9999)
             && str(request.resource.data.link, 0, 500) && (request.resource.data.link == '' || request.resource.data.link.matches('^https?://.+'))
-            && request.resource.data.by == request.auth.uid && request.resource.data.at == request.time;
+            && request.resource.data.by == request.auth.uid && request.resource.data.at == request.time; }
         }
         match /pins/{pid} {
           allow read: if canSee(fid, aid) || isAdmin();
@@ -144,6 +152,31 @@ service cloud.firestore {
       allow update: if isAdmin();
       allow delete: if isAdmin() || (signedIn() && resource.data.fid == request.auth.uid
         && !existsAfter(/databases/$(db)/documents/families/$(request.auth.uid)/archers/$(resource.data.aid)));
+    }
+
+    // Saved tournament results. The full lists are for admins only.
+    match /tournaments/{tid} {
+      allow read: if verified();
+      allow write: if isAdmin();
+      match /parts/{n} { allow read, write: if isAdmin(); }
+    }
+    match /optout/{rk} { allow read, write: if isAdmin(); }
+    // One entry per name (scrambled). A family can open only the entry for the archer they are looking up.
+    match /results/{rk} {
+      function look() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data.look; }
+      function kid() { return get(/databases/$(db)/documents/families/$(look().fid)/archers/$(look().aid)).data; }
+      allow get: if isAdmin() || (verified() && canSee(look().fid, look().aid) && fam(look().fid).status == 'ok' && kid().status == 'ok'
+        && rk == hashing.sha256(norm(kid().first) + norm(kid().last)).toHexString().lower());
+      allow list, write: if isAdmin();
+    }
+    // Marks a saved result as used, so only one archer can add it.
+    match /taken/{id} {
+      allow read: if isAdmin();
+      allow create: if verified() && request.resource.data.keys().hasOnly(['fid', 'aid']) && canSee(request.resource.data.fid, request.resource.data.aid)
+        && existsAfter(/databases/$(db)/documents/families/$(request.resource.data.fid)/archers/$(request.resource.data.aid)/scores/$(id));
+      allow update: if false;
+      allow delete: if isAdmin() || (canSee(resource.data.fid, resource.data.aid) || (signedIn() && request.auth.uid == resource.data.fid))
+        && !existsAfter(/databases/$(db)/documents/families/$(resource.data.fid)/archers/$(resource.data.aid)/scores/$(id));
     }
 
     match /invites/{id} {

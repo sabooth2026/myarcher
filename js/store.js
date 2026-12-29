@@ -1,6 +1,6 @@
 // Every read and write to the database goes through here.
 import { fb } from "./fb.js";
-import { norm, claimKey } from "./util.js";
+import { norm, claimKey, nameKey } from "./util.js";
 const F = (...p) => fb.doc(fb.db, ...p), C = (...p) => fb.collection(fb.db, ...p);
 const list = async (q) => (await fb.getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
 const one = async (ref) => { const s = await fb.getDoc(ref); return s.exists() ? { id: s.id, ...s.data() } : null; };
@@ -63,7 +63,15 @@ export async function addArcher(user, fam, a) {
 }
 export const saveArcher = (fid, id, v) => fb.updateDoc(F("families", fid, "archers", id), v);
 async function clearArcher(fid, id) {
-  for (const s of ["scores", "pins"]) for (const x of await list(C("families", fid, "archers", id, s))) await fb.deleteDoc(F("families", fid, "archers", id, s, x.id));
+  for (const s of ["scores", "pins"]) for (const x of await list(C("families", fid, "archers", id, s))) await dropItem(fid, id, s, x);
+}
+// A score that came from the saved results frees that result when it is deleted.
+async function dropItem(fid, aid, kind, x) {
+  const ref = F("families", fid, "archers", aid, kind, x.id);
+  if (!x.src) return fb.deleteDoc(ref);
+  const b = fb.writeBatch(fb.db);
+  b.delete(ref); b.delete(F("taken", x.src));
+  await b.commit();
 }
 export async function removeArcher(fam, k) {
   await clearArcher(fam.id, k.id);
@@ -75,7 +83,7 @@ export async function removeArcher(fam, k) {
 const stamp = (user, v) => ({ ...v, by: user.uid, at: fb.serverTimestamp() });
 export const saveScore = (user, fid, aid, v, id) => fb.setDoc(id ? F("families", fid, "archers", aid, "scores", id) : fb.doc(C("families", fid, "archers", aid, "scores")), stamp(user, v));
 export const savePin = (user, fid, aid, v) => fb.setDoc(fb.doc(C("families", fid, "archers", aid, "pins")), stamp(user, v));
-export const removeItem = (fid, aid, kind, id) => fb.deleteDoc(F("families", fid, "archers", aid, kind, id));
+export const removeItem = (fid, aid, kind, item) => dropItem(fid, aid, kind, item);
 export const invite = (user, fam, v) => fb.setDoc(fb.doc(C("invites")), { fid: user.uid, familyName: fam.ownerName, createdAt: fb.serverTimestamp(), ...v });
 export const cancelInvite = (id) => fb.deleteDoc(F("invites", id));
 export async function acceptInvite(user, i, name) {
@@ -96,6 +104,39 @@ export async function deleteFamily(user, fam) {
   await fb.deleteDoc(F("users", user.uid));
 }
 export const sendContact = (user, v) => fb.setDoc(fb.doc(C("contact")), { ...v, uid: user ? user.uid : "", done: false, at: fb.serverTimestamp() });
+
+// Find my tournaments: looks one archer up in the saved results. Never goes out to a results site.
+export async function findResults(user, fam, k) {
+  const u = await one(F("users", user.uid));
+  await fb.setDoc(F("users", user.uid), { fids: (u && u.fids) || [fam.id], look: { fid: fam.id, aid: k.id } });
+  const rk = await nameKey(k.first + k.last), r = await one(F("results", rk)), have = new Set(k.scores.map((s) => s.src).filter(Boolean)), out = [];
+  for (const [tid, json] of Object.entries((r && r.t) || {})) {
+    const t = await one(F("tournaments", tid));
+    if (!t) continue;
+    for (const x of JSON.parse(json)) {
+      const src = `${tid}_${rk.slice(0, 24)}_${x.s}_${norm(x.c).slice(0, 40).replace(/[^a-z0-9]/g, "")}`;
+      if (fitsAge(x.c, +t.start.slice(0, 4) - +k.birthday.slice(0, 4))) out.push({ ...x, src, have: have.has(src), name: t.name, date: t.start, setting: t.setting, link: t.link || "" });
+    }
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date));
+}
+// Archers can shoot up an age group, but not down.
+export function fitsAge(cat, age) {
+  const u = [...cat.matchAll(/\bU(\d+)/g)].map((m) => +m[1]), over = /\b(\d0)\+/.exec(cat);
+  if (u.length) return age < Math.max(...u);
+  if (over) return age >= +over[1];
+  if (/\bcub\b/i.test(cat)) return age <= 12;
+  if (/young adult/i.test(cat)) return age <= 18;
+  if (/\byouth\b/i.test(cat)) return age <= 15;
+  return true;
+}
+// Returns false when somebody already added this result.
+export async function addResult(user, fid, aid, x) {
+  const b = fb.writeBatch(fb.db);
+  b.set(F("taken", x.src), { fid, aid });
+  b.set(F("families", fid, "archers", aid, "scores", x.src), stamp(user, { kind: "tournament", name: x.name.slice(0, 120), date: x.date, division: x.c.slice(0, 60), setting: x.setting, per: x.per, rounds: x.rs, total: x.s, xs: x.x, place: x.p, of: x.of, link: x.link, src: x.src }));
+  try { await b.commit(); return true; } catch (e) { if (denied(e)) return false; throw e; }
+}
 
 // Admin page
 export async function amAdmin(user) { try { return !!(await one(F("admins", user.uid))); } catch (e) { if (denied(e)) return false; throw e; } }

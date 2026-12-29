@@ -12,6 +12,11 @@ export async function claimKey(first, last, birthday) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${norm(first)}|${norm(last)}|${birthday}`));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
+// Names in the saved results are stored under this scrambled key. Must match the rule for /results.
+export async function nameKey(name) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(norm(name)));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
 export const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-"); };
 export const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 export const nice = (s, o = { month: "short", day: "numeric", year: "numeric" }) => s ? parse(s).toLocaleDateString("en-US", o) : "";

@@ -52,4 +52,22 @@ await t("nobody can make themselves admin", assertFails(setDoc(doc(ann, "admins/
 await t("visitor sends a message", assertSucceeds(setDoc(doc(out, "contact/m1"), { name: "V", email: "v@example.com", topic: "Hi", message: "Hello", uid: "", done: false, at: serverTimestamp() }))); await t("families can't read messages", assertFails(getDoc(doc(ann, "contact/m1"))));
 await t("claim can't be released while the archer stays", assertFails(deleteDoc(doc(ann, "claims", key("Al", "oneil", "2016-01-01")))));
 await t("delete an archer and release the claim", assertSucceeds((() => { const b = writeBatch(ann); b.delete(doc(ann, "families/ann/archers/a2")); b.delete(doc(ann, "claims", key("Al", "oneil", "2016-01-01"))); return b.commit(); })()));
+// Saved tournament results
+const rk = (x) => createHash("sha256").update(norm(x)).digest("hex"), jo = rk("JoO'Neil");
+await env.withSecurityRulesDisabled(async (c) => { const d = c.firestore(); await setDoc(doc(d, "tournaments/t1"), { name: "T" }); await setDoc(doc(d, "tournaments/t1/parts/000"), { rows: "[]" }); await setDoc(doc(d, "results", jo), { t: {} }); await setDoc(doc(d, "results", rk("Bob Kid")), { t: {} }); await updateDoc(doc(d, "families/ann"), { status: "ok" }); });
+const look = (db, u, fid, aid) => setDoc(doc(db, "users", u), { fids: [u], look: { fid, aid } });
+await t("family sees tournament names", assertSucceeds(getDocs(collection(ann, "tournaments")))); await t("visitor can't", assertFails(getDocs(collection(out, "tournaments"))));
+await t("family can't open the full list", assertFails(getDoc(doc(ann, "tournaments/t1/parts/000")))); await t("family can't add a tournament", assertFails(setDoc(doc(ann, "tournaments/t2"), { name: "x" })));
+await t("can't look up without choosing an archer", assertFails(getDoc(doc(ann, "results", jo)))); await look(ann, "ann", "ann", "a1");
+await t("looks up their own archer", assertSucceeds(getDoc(doc(ann, "results", jo)))); await t("can't look up another name", assertFails(getDoc(doc(ann, "results", rk("Bob Kid"))))); await t("can't list everyone", assertFails(getDocs(collection(ann, "results"))));
+await look(bob, "bob", "ann", "a1"); await t("can't look up through another family's archer", assertFails(getDoc(doc(bob, "results", jo))));
+await look(teen, "teen", "ann", "a1"); await t("archer login looks up themselves", assertSucceeds(getDoc(doc(teen, "results", jo))));
+await t("family can't change results", assertFails(setDoc(doc(ann, "results", jo), { t: {} })));
+const pick = (db, u, aid, id, x = {}) => { const b = writeBatch(db); b.set(doc(db, "taken", id), { fid: "ann", aid }); b.set(doc(db, "families/ann/archers", aid, "scores", id), score(u, { src: id, ...x })); return b.commit(); };
+await t("add a found result", assertSucceeds(pick(ann, "ann", "a1", "r1"))); await t("same result can't be added twice", assertFails(pick(ann, "ann", "a1", "r1")));
+await t("can't mark a result used without adding it", assertFails(setDoc(doc(ann, "taken/r2"), { fid: "ann", aid: "a1" }))); await t("can't add one without marking it", assertFails(setDoc(doc(ann, "families/ann/archers/a1/scores/r3"), score("ann", { src: "r3" }))));
+await t("can't edit a posted score", assertFails(setDoc(doc(ann, "families/ann/archers/a1/scores/r1"), score("ann", { src: "r1", total: 1 })))); await t("can't fake a typed score as posted", assertFails(setDoc(doc(ann, "families/ann/archers/a1/scores/s1"), score("ann", { src: "r1" }))));
+await t("can't free a result while keeping the score", assertFails(deleteDoc(doc(ann, "taken/r1")))); await t("another family can't free it", assertFails(deleteDoc(doc(bob, "taken/r1"))));
+await t("delete a found score", assertSucceeds((() => { const b = writeBatch(ann); b.delete(doc(ann, "taken/r1")); b.delete(doc(ann, "families/ann/archers/a1/scores/r1")); return b.commit(); })()));
+await t("admin reads the full list", assertSucceeds(getDoc(doc(boss, "tournaments/t1/parts/000")))); await t("family can't read the opt-out list", assertFails(getDocs(collection(ann, "optout"))));
 await env.cleanup(); console.log(bad ? `${bad} FAILED` : "ALL PASSED"); process.exit(bad ? 1 : 0);

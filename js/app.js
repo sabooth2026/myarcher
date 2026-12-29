@@ -2,7 +2,7 @@ import { fb, READY, SAMPLE } from "./fb.js";
 import * as S from "./store.js";
 import { $, html, raw, clean, norm, today, nice, parse, ageOn, divisionOf, place, field, STATES, BOWS, PINS } from "./util.js";
 const root = $("#app");
-let user = null, fam = null, fams = [], invites = [], kid = 0, tab = "home", busy = false, edit = null, group = "", flash = "", signMode = "create", sure = "";
+let user = null, fam = null, fams = [], invites = [], kid = 0, tab = "home", busy = false, edit = null, group = "", flash = "", found = null, signMode = "create", sure = "";
 const K = () => fam.kids[kid], owner = () => fam.me.role === "owner", locked = () => fam.status !== "ok" || (K() && K().status !== "ok");
 const show = (h) => { root.innerHTML = h; };
 const msgOf = (e) => ({
@@ -71,7 +71,7 @@ function todos(k) {
   else if (k.scores.length) o.push(html`<button class="link" data-act="edit" data-v="goal">Set a goal score</button>`);
   return o;
 }
-const row = (s, tools) => html`<li><div><b>${s.name}</b><span>${nice(s.date)}${s.place ? `, ${place(s.place)}${s.of ? ` of ${s.of}` : ""}` : ""}${s.xs != null ? `, ${s.xs} Xs` : ""}</span>${tools && html`<span>${s.rounds.length > 1 ? `Rounds: ${s.rounds.join(", ")}. ` : ""}${s.setting}, out of ${s.per}${s.division ? `, ${s.division}` : ""}</span><span class="tools">${s.link && html`<a href="${s.link}" target="_blank" rel="noopener noreferrer">Posted results</a>`}${!locked() && html`<button class="link" data-act="editscore" data-v="${s.id}">Edit</button>${del("scores", s.id)}`}</span>`}</div><strong>${s.total}</strong></li>`;
+const row = (s, tools) => html`<li><div><b>${s.name}</b><span>${nice(s.date)}${s.place ? `, ${place(s.place)}${s.of ? ` of ${s.of}` : ""}` : ""}${s.xs != null ? `, ${s.xs} Xs` : ""}</span>${tools && html`<span>${s.rounds.length > 1 ? `Rounds: ${s.rounds.join(", ")}. ` : ""}${s.src ? "From posted results. " : ""}${s.setting}, out of ${s.per}${s.division ? `, ${s.division}` : ""}</span><span class="tools">${s.link && html`<a href="${s.link}" target="_blank" rel="noopener noreferrer">Posted results</a>`}${!locked() && html`${!s.src && html`<button class="link" data-act="editscore" data-v="${s.id}">Edit</button>`}${del("scores", s.id)}`}</span>`}</div><strong>${s.total}</strong></li>`;
 const del = (kind, id) => sure === id ? html`<button class="link red" data-act="del" data-kind="${kind}" data-v="${id}">Yes, delete</button><button class="link" data-act="sure" data-v="">Keep</button>` : html`<button class="link" data-act="sure" data-v="${id}">Delete</button>`;
 function chart(k) {
   const gs = {}; k.scores.forEach((s) => (gs[`${s.setting}|${s.per}`] ||= []).push(s));
@@ -95,7 +95,7 @@ const homeTab = () => { const k = K(), t = k ? todos(k) : [], tr = k ? k.scores.
   return html`${fam.status !== "ok" ? reviewBox() : fam.adminMsg && html`<p class="flash warn">${fam.adminMsg}</p>`}
   ${!k ? (owner() ? html`<p>No archers yet.</p>${btn("Add an archer", "addarcher", "gold")}` : html`<p>No archers yet.</p>`) : edit && edit.t === "nums" ? numsForm(k) : edit && edit.t === "goal" ? goalForm(k) : html`
   ${t.length > 0 && !locked() && html`<section class="box gold"><h2>To do</h2><ul>${t.map((x) => html`<li>${x}</li>`)}</ul></section>`}
-  ${!locked() && html`<div class="acts">${btn("Add a tournament", "tab", "navy", 'data-v="scores"')}${btn("Log practice", "tab", "line", 'data-v="practice"')}</div>`}
+  ${!locked() && html`<div class="acts">${btn("Add a tournament", "tab", "navy", 'data-v="scores"')}${btn("Log practice", "tab", "line", 'data-v="practice"')}</div>${btn("Find my tournaments", "find", "line wide mt")}`}
   ${chart(k)}${tr.length > 0 && html`<h2>Latest tournaments</h2><ul class="rows">${tr.map((s) => row(s))}</ul>`}
   ${!locked() && html`<h2>${k.first}'s details</h2><dl class="facts">${[["USA Archery", "usa"], ["NFAA", "nfaa"], ["S3DA", "s3da"]].filter(([, n]) => k.nums[n]).map(([l, n]) => html`<div><dt>${l}</dt><dd>${k.nums[n]}${k.nums[n + "Exp"] && html`, expires ${nice(k.nums[n + "Exp"])}`}</dd></div>`)}<div><dt>Goal</dt><dd>${k.goal.score ? `${k.goal.score} out of ${k.goal.per}` : "Not set"}</dd></div></dl><p class="links"><button class="link" data-act="edit" data-v="nums">Edit details</button><button class="link" data-act="edit" data-v="goal">${k.goal.score ? "Change goal" : "Set a goal"}</button></p>`}`}`; };
 const numsForm = (k) => html`<form class="box" data-form="nums"><h2>${k.first}'s details</h2><div class="two">${field("state", "Home state", { opts: STATES, value: k.state })}${field("bow", "Bow style", { opts: BOWS, value: k.bow })}</div>${numRows(k.nums)}${errLine}<div class="acts"><button class="btn gold">Save</button>${btn("Cancel", "edit", "line")}</div></form>`;
@@ -115,7 +115,14 @@ function scoreForm(kind) {
     <p class="total" role="status"><span>Total</span><b data-total>${v.rounds.reduce((a, b) => a + b, 0)}</b></p>${errLine}<div class="acts"><button class="btn gold">${e ? "Save changes" : "Save score"}</button>${e && btn("Cancel", "edit", "line")}</div></form>`;
 }
 const listTab = (kind) => { const k = K(); if (!k) return html`<p>Add an archer first.</p>`; const l = k.scores.filter((s) => s.kind === kind), T = kind === "tournament";
-  return html`${!locked() && scoreForm(kind)}<h2>${T ? "Tournaments" : "Practice"}</h2>${l.length ? html`<ul class="rows">${l.map((s) => row(s, true))}</ul><p class="hint">Scores are added by your family.</p>` : html`<p>Nothing here yet.</p>`}`; };
+  return html`${T && !locked() && !edit && html`${btn("Find my tournaments", "find", "navy wide")}<p class="or">or type one in</p>`}${!locked() && scoreForm(kind)}<h2>${T ? "Tournaments" : "Practice"}</h2>${l.length ? html`<ul class="rows">${l.map((s) => row(s, true))}</ul><p class="hint">Scores you typed in were added by your family. The rest come from posted results.</p>` : html`<p>Nothing here yet.</p>`}`; };
+const foundView = () => { const k = K(), l = found.list, open = l.filter((x) => !x.have);
+  show(html`<div class="narrow find"><button class="link" data-act="tab" data-v="home">Back</button><h1>Find ${k.first}'s tournaments</h1>
+  ${!l.length ? html`<p class="lead">We didn't find ${k.first} ${k.last} in our saved tournaments. The name may be spelled another way there, or we may not have that tournament yet.</p>${btn("Type in a score", "tab", "gold wide", 'data-v="scores"')}`
+    : html`<p class="lead">${k.first} ${k.last} is in ${l.length === 1 ? "1 result" : `${l.length} results`} from our saved tournaments. Check the ones that are yours.</p>
+    <form data-form="found"><ul class="rows picks">${l.map((x, i) => html`<li><label class="pickrow"><input type="checkbox" name="i" value="${i}" ${raw(x.have ? "disabled checked" : "")}><div><b>${x.name}</b><span>${nice(x.date, { month: "long", year: "numeric" })}, ${x.c}</span>${x.have && html`<span>Already on the profile</span>`}${x.taken && html`<span class="takenmsg">Another family already added this one. <a href="contact.html">Tell us</a></span>`}</div><strong>${x.s}</strong></label></li>`)}</ul>
+    <p class="hint">We only show divisions that fit ${k.first}'s age. A different bow or division could be another archer with the same name.</p>${errLine}
+    ${open.length > 0 && html`<button class="btn gold wide" data-addbtn disabled>Check at least one</button>`}</form><p class="after">Missing one? <button class="link" data-act="tab" data-v="scores">Type in the score</button></p>`}</div>`); };
 const pinsTab = () => { const k = K(); if (!k) return html`<p>Add an archer first.</p>`; const col = Object.fromEntries(PINS);
   return html`<h2>USA Archery pins</h2>${k.pins.length ? html`<ul class="rows pins">${k.pins.map((p) => html`<li><i style="background:${col[p.pin] || "#fff"}" aria-hidden="true"></i><div><b>${p.pin}</b><span>${p.setting}, earned ${nice(p.date)}</span></div>${!locked() && html`<span class="tools">${del("pins", p.id)}</span>`}</li>`)}</ul>` : html`<p>No pins yet.</p>`}
   ${!locked() && html`<form class="box" data-form="pin"><h2>Add a pin</h2><div class="two">${field("pin", "Pin", { opts: PINS.map((p) => p[0]) })}${field("setting", "Season", { opts: ["Indoor", "Outdoor"] })}</div>${field("date", "Date earned", { type: "date", value: today(), attrs: `max="${today()}"` })}${errLine}<button class="btn gold">Save pin</button></form>`}
@@ -189,6 +196,13 @@ const FORMS = {
     const g = K().goal, hit = g.score && g.per === per && Math.max(...rounds) >= g.score && bestOf(K(), per) < g.score;
     await reload(hit ? `Saved. ${K().first} reached the goal of ${g.score}!` : "Score saved.");
   },
+  async found(f) {
+    const picks = [...f.querySelectorAll("[name=i]:checked:not(:disabled)")].map((i) => found.list[+i.value]); if (!picks.length) throw "Check at least one tournament.";
+    let n = 0; for (const x of picks) { if (await S.addResult(user, fam.id, K().id, x)) { x.have = true; n++; } else x.taken = true; }
+    const lost = picks.length - n; fam = await S.loadFamily(user, fam.id);
+    if (lost) { foundView(); throw `${n ? `Added ${n}. ` : ""}${lost === 1 ? "One was" : `${lost} were`} already added by another family.`; }
+    tab = "scores"; await reload(`${n} score${n === 1 ? "" : "s"} added.`);
+  },
   async pin(f) { const v = f.elements; if (!v.date.value || v.date.value > today()) throw "Enter the date it was earned."; if (K().pins.some((p) => p.pin === v.pin.value && p.setting === v.setting.value)) throw "That pin is already on the list."; await S.savePin(user, fam.id, K().id, { pin: v.pin.value, setting: v.setting.value, date: v.date.value }); await reload("Pin saved."); },
   async invite(f) {
     const email = clean(f.elements.email.value).toLowerCase(), who = f.elements.who.value, k = fam.kids.find((x) => x.id === who);
@@ -204,16 +218,16 @@ const ACTS = {
   async resend() { await fb.sendEmailVerification(user); throw "Sent. Check your inbox and spam folder."; },
   signout: () => fb.signOut(fb.auth), skipinvite: () => { start.skip = true; return start(); },
   tab: (b) => { tab = b.dataset.v; edit = null; sure = ""; flash = ""; draw(); window.scrollTo(0, 0); }, kid: (b) => { kid = +b.dataset.v; edit = null; group = ""; flash = ""; draw(); },
-  fam: (b) => { start.fid = b.dataset.v; kid = 0; tab = "home"; start.skip = true; return start(); }, group: (b) => { group = b.dataset.v; draw(); }, addarcher: () => { archerView(false); window.scrollTo(0, 0); },
+  fam: (b) => { start.fid = b.dataset.v; kid = 0; tab = "home"; start.skip = true; return start(); }, find: async () => { const k = K(); show(html`<p class="loading">Looking for ${k.first} ${k.last}…</p>`); try { found = { list: await S.findResults(user, fam, k) }; foundView(); window.scrollTo(0, 0); } catch (e) { console.error(e); flash = "We couldn't search the tournaments. Check your internet and try again."; tab = "home"; draw(); } }, group: (b) => { group = b.dataset.v; draw(); }, addarcher: () => { archerView(false); window.scrollTo(0, 0); },
   edit: (b) => { edit = b.dataset.v ? { t: b.dataset.v } : null; tab = edit ? "home" : tab; draw(); window.scrollTo(0, 0); }, editscore: (b) => { edit = { t: "score", s: K().scores.find((s) => s.id === b.dataset.v) }; draw(); $("[data-form=score]").scrollIntoView(); },
-  sure: (b) => { sure = b.dataset.v; draw(); }, del: async (b) => { await S.removeItem(fam.id, K().id, b.dataset.kind, b.dataset.v); await reload("Deleted."); },
+  sure: (b) => { sure = b.dataset.v; draw(); }, del: async (b) => { await S.removeItem(fam.id, K().id, b.dataset.kind, K()[b.dataset.kind].find((x) => x.id === b.dataset.v)); await reload("Deleted."); },
   moreround: (b) => { const r = $("[data-rounds]"), n = r.children.length + 1; if (n > 6) return; r.insertAdjacentHTML("beforeend", field("r" + n, `Round ${n} (optional)`, { type: "number", attrs: 'inputmode="numeric" min="0"' })); if (n === 6) b.hidden = true; },
   uninvite: async (b) => { await S.cancelInvite(b.dataset.v); await reload("Invite canceled."); }, unmember: async (b) => { await S.removeMember(fam.id, b.dataset.v); await reload("Removed."); },
   unarcher: async (b) => { await S.removeArcher(fam, fam.kids.find((k) => k.id === b.dataset.v)); kid = 0; await reload("Archer deleted."); },
   leave: async () => { await S.removeMember(fam.id, user.uid); start.fid = ""; await start(); },
   wipe: async () => { await S.deleteFamily(user, fam); await fb.deleteUser(user).catch(() => fb.signOut(fb.auth)); show(html`<div class="narrow"><h1>Everything is deleted</h1><p class="lead">Your family's information is gone from MyArcher.</p><a class="btn gold" href="index.html">Home page</a></div>`); wiped = true; },
   export: () => {
-    const plain = { family: fam.ownerName, people: fam.members.map(({ name, email, role }) => ({ name, email, role })), archers: fam.kids.map((k) => ({ name: `${k.first} ${k.last}`, birthday: k.birthday, state: k.state, bow: k.bow, memberNumbers: k.nums, goal: k.goal, scores: k.scores.map(({ id, by, at, ...s }) => s), pins: k.pins.map(({ id, by, at, ...p }) => p) })) };
+    const plain = { family: fam.ownerName, people: fam.members.map(({ name, email, role }) => ({ name, email, role })), archers: fam.kids.map((k) => ({ name: `${k.first} ${k.last}`, birthday: k.birthday, state: k.state, bow: k.bow, memberNumbers: k.nums, goal: k.goal, scores: k.scores.map(({ id, by, at, src, ...s }) => s), pins: k.pins.map(({ id, by, at, ...p }) => p) })) };
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(plain, null, 2)], { type: "application/json" })); a.download = "myarcher-family.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
 };
@@ -221,7 +235,7 @@ let wiped = false;
 function fail(e, box) {
   if (typeof e !== "string" && !(e && /popup-closed|cancelled-popup/.test(e.code || ""))) console.error(e);
   if (e && /popup-closed|cancelled-popup/.test(e.code || "")) return;
-  const m = typeof e === "string" ? e : msgOf(e), p = (box && $(".error", box)) || $(".error", root);
+  const m = typeof e === "string" ? e : msgOf(e), p = (box && box.isConnected && $(".error", box)) || $(".error", root);
   if (p) { p.textContent = m; p.hidden = false; p.scrollIntoView({ block: "nearest" }); } else { flash = m; if (fam && fam.kids) draw(); }
 }
 async function run(fn, box) {
@@ -230,6 +244,10 @@ async function run(fn, box) {
 }
 root.addEventListener("submit", (e) => { e.preventDefault(); const f = e.target; const p = $(".error", f); if (p) p.hidden = true; run(() => FORMS[f.dataset.form](f), f); });
 root.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) run(() => ACTS[b.dataset.act](b), b.closest("form")); });
+root.addEventListener("change", (e) => {
+  const f = e.target.closest("[data-form=found]"), b = f && $("[data-addbtn]", f); if (!b) return;
+  const n = f.querySelectorAll("[name=i]:checked:not(:disabled)").length; b.disabled = !n; b.textContent = n ? `Add ${n} score${n === 1 ? "" : "s"}` : "Check at least one";
+});
 root.addEventListener("input", (e) => {
   const f = e.target.closest("[data-form=score]"); if (!f) return;
   $("[data-other]", f).hidden = f.elements.per.value !== "0";

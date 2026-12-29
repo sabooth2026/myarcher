@@ -5,3 +5,6 @@ node_modules/
 .env*
 tests/flow/store.js
 tests/flow/util.js
+tests/flow/results.js
+*.csv
+*.gz
