@@ -26,6 +26,21 @@ export function ageClass(b) {
   return a <= 12 ? "U13" : a <= 14 ? "U15" : a <= 17 ? "U18" : a <= 20 ? "U21" : a >= 70 ? "70+" : a >= 60 ? "60+" : a >= 50 ? "50+" : "Senior";
 }
 export const divisionOf = (a) => `${ageClass(a.birthday)} ${a.bow.toLowerCase()}`;
+// Outdoor distance in meters from USA Archery's published table (age class and bow). U13 and U15 changed in 2024.
+// Returns 0 when it isn't certain: indoor, practice, other organizations' rounds, or a division it doesn't know.
+export function distanceOf(s) {
+  if (s.setting !== "Outdoor") return 0;
+  if (s.dist) return s.dist;
+  const d = String(s.division || ""), old = +s.date.slice(0, 4) < 2024;
+  if (s.kind === "practice" || ![360, 720].includes(s.per) || /\b(nfaa|s3da|asa|ifaa|tfaa|4-?h|3-?d|field|clout|900|1080|1440|flint)\b/i.test(s.name) || /basic|yeoman|explorer|eagle|traditional|longbow|bowhunter/i.test(d)) return 0;
+  const bow = /fixed/i.test(d) || /compound|\bw1\b/i.test(d) ? "c" : /recurve/i.test(d) ? "r" : /barebow/i.test(d) ? "b" : "";
+  const u = /\bU ?(13|15|18|21)\b/i.exec(d), age = u ? +u[1] : /bowman/i.test(d) ? 13 : /\bcub\b/i.test(d) ? 15 : /cadet/i.test(d) ? 18 : /junior/i.test(d) ? 21 : /\b[5-8]0\+|master/i.test(d) ? 50 : /youth|kid/i.test(d) ? 0 : 99;
+  if (!bow || !age) return 0;
+  if (age === 13) return bow === "c" && old ? 25 : 30;
+  if (age === 15) return bow === "b" ? 30 : bow === "c" ? (old ? 30 : 40) : old ? 50 : 40;
+  if (bow !== "r") return 50;
+  return age === 18 || age === 50 ? 60 : 70;
+}
 export const place = (n) => { const v = n % 100; return n + (["th", "st", "nd", "rd"][(v - 20) % 10] || ["th", "st", "nd", "rd"][v] || "th") + " place"; };
 export const STATES = "Alabama,Alaska,Arizona,Arkansas,California,Colorado,Connecticut,Delaware,District of Columbia,Florida,Georgia,Hawaii,Idaho,Illinois,Indiana,Iowa,Kansas,Kentucky,Louisiana,Maine,Maryland,Massachusetts,Michigan,Minnesota,Mississippi,Missouri,Montana,Nebraska,Nevada,New Hampshire,New Jersey,New Mexico,New York,North Carolina,North Dakota,Ohio,Oklahoma,Oregon,Pennsylvania,Rhode Island,South Carolina,South Dakota,Tennessee,Texas,Utah,Vermont,Virginia,Washington,West Virginia,Wisconsin,Wyoming,Outside the US".split(",");
 export const BOWS = ["Compound", "Recurve", "Barebow", "Bowhunter", "Longbow"];

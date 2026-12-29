@@ -1,6 +1,6 @@
 import { fb, READY, SAMPLE } from "./fb.js";
 import * as S from "./store.js";
-import { $, html, raw, clean, norm, today, nice, parse, ageOn, divisionOf, place, field, STATES, BOWS, PINS } from "./util.js";
+import { $, html, raw, clean, norm, today, nice, parse, ageOn, divisionOf, distanceOf, place, field, STATES, BOWS, PINS } from "./util.js";
 const root = $("#app");
 let admin = false, user = null, fam = null, fams = [], invites = [], kid = 0, tab = "home", busy = false, edit = null, group = "", flash = "", found = null, signMode = "create", sure = "";
 const K = () => fam.kids[kid], owner = () => fam.me.role === "owner", locked = () => fam.status !== "ok" || (K() && K().status !== "ok");
@@ -71,19 +71,19 @@ function todos(k) {
   else if (k.scores.length) o.push(html`<button class="link" data-act="edit" data-v="goal">Set a goal score</button>`);
   return o;
 }
-const row = (s, tools) => html`<li><div><b>${s.name}</b><span>${nice(s.date)}${s.place ? `, ${place(s.place)}${s.of ? ` of ${s.of}` : ""}` : ""}${s.xs != null ? `, ${s.xs} Xs` : ""}</span>${tools && html`<span>${s.rounds.length > 1 ? `Rounds: ${s.rounds.join(", ")}. ` : ""}${s.src ? "From posted results. " : ""}${s.setting}, out of ${s.per}${s.division ? `, ${s.division}` : ""}</span><span class="tools">${s.link && html`<a href="${s.link}" target="_blank" rel="noopener noreferrer">Posted results</a>`}${!locked() && html`${!s.src && html`<button class="link" data-act="editscore" data-v="${s.id}">Edit</button>`}${del("scores", s.id)}`}</span>`}</div><strong>${s.total}</strong></li>`;
+const row = (s, tools) => html`<li><div><b>${s.name}</b><span>${nice(s.date)}${s.place ? `, ${place(s.place)}${s.of ? ` of ${s.of}` : ""}` : ""}${s.xs != null ? `, ${s.xs} Xs` : ""}</span>${tools && html`<span>${s.rounds.length > 1 ? `Rounds: ${s.rounds.join(", ")}. ` : ""}${s.src ? "From posted results. " : ""}${s.setting}${distanceOf(s) ? ` at ${distanceOf(s)}m` : ""}, out of ${s.per}${s.division ? `, ${s.division}` : ""}</span><span class="tools">${s.link && html`<a href="${s.link}" target="_blank" rel="noopener noreferrer">Posted results</a>`}${!locked() && html`${!s.src && html`<button class="link" data-act="editscore" data-v="${s.id}">Edit</button>`}${del("scores", s.id)}`}</span>`}</div><strong>${s.total}</strong></li>`;
 const del = (kind, id) => sure === id ? html`<button class="link red" data-act="del" data-kind="${kind}" data-v="${id}">Yes, delete</button><button class="link" data-act="sure" data-v="">Keep</button>` : html`<button class="link" data-act="sure" data-v="${id}">Delete</button>`;
 function chart(k) {
   const gs = {}; k.scores.forEach((s) => (gs[`${s.setting}|${s.per}`] ||= []).push(s));
   const keys = Object.keys(gs).sort((a, b) => gs[b].length - gs[a].length); if (!keys.length) return "";
   const g = gs[group] ? group : keys[0], [set, per] = g.split("|"), byDay = {};
-  gs[g].forEach((s) => byDay[s.date] = Math.max(byDay[s.date] || 0, ...s.rounds));
-  const pts = Object.entries(byDay).sort().slice(-8), v = pts.map((p) => p[1]), lo = Math.min(...v), hi = Math.max(...v), pad = Math.max(3, (hi - lo) * .15);
+  gs[g].forEach((s) => { const d = distanceOf(s), p = byDay[`${s.date}|${d}`] ||= [s.date, 0, d]; p[1] = Math.max(p[1], ...s.rounds); });
+  const pts = Object.values(byDay).sort((a, b) => a[0].localeCompare(b[0]) || a[2] - b[2]).slice(-8), far = pts.some((p) => p[2]), yr = (i) => pts[i][0].slice(0, 4), years = yr(0) !== yr(pts.length - 1), v = pts.map((p) => p[1]), lo = Math.min(...v), hi = Math.max(...v), pad = Math.max(3, (hi - lo) * .15);
   const X = (i) => pts.length === 1 ? 50 : 6 + i * 88 / (pts.length - 1), Yy = (n) => 78 - (n - lo + pad) / (hi - lo + 2 * pad) * 62;
-  return html`<section class="chart"><h2>${set} rounds, out of ${per}</h2><p>Best round each day${pts.length === 8 ? ", last 8 days shot" : ""}. Practice and tournaments share one chart.</p>
+  return html`<section class="chart"><h2>${set} rounds, out of ${per}</h2><p>Best round each day${pts.length === 8 ? ", last 8 days shot" : ""}. Practice and tournaments share one chart.${far && " The distance is above each score."}</p>
     ${keys.length > 1 && html`<div class="pick" role="group" aria-label="Choose a chart">${keys.map((x) => html`<button data-act="group" data-v="${x}" aria-pressed="${x === g}">${x.replace("|", " ")}</button>`)}</div>`}
-    <div class="plot" role="img" aria-label="${pts.map((p) => `${nice(p[0])}: ${p[1]}`).join("; ")}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((p, i) => `${X(i)},${Yy(p[1])}`).join(" ")}" fill="none" stroke="#FFC72C" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>
-    ${pts.map((p, i) => html`<i style="left:${X(i)}%;top:${Yy(p[1])}%"></i><b style="left:${X(i)}%;top:${Yy(p[1])}%">${p[1]}</b><span style="left:${X(i)}%">${nice(p[0], { month: "numeric", day: "numeric" })}</span>`)}</div></section>`;
+    <div class="plot${far ? " far" : ""}${years ? " years" : ""}" role="img" aria-label="${pts.map((p) => `${nice(p[0])}: ${p[1]}${p[2] ? ` at ${p[2]} meters` : ""}`).join("; ")}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((p, i) => `${X(i)},${Yy(p[1])}`).join(" ")}" fill="none" stroke="#FFC72C" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>
+    ${pts.map((p, i) => html`<i style="left:${X(i)}%;top:${Yy(p[1])}%"></i><b style="left:${X(i)}%;top:${Yy(p[1])}%">${p[2] > 0 && html`<em>${p[2]}m</em>`}${p[1]}</b><span style="left:${X(i)}%">${nice(p[0], { month: "numeric", day: "numeric" })}${years && (!i || yr(i) !== yr(i - 1)) && html`<em>${yr(i)}</em>`}</span>`)}</div></section>`;
 }
 function reviewBox() {
   const held = fam.kids.filter((k) => k.status === "hold"), name = held.some((k) => k.holdReason === "name"), who = held.map((k) => k.first).join(" and ");

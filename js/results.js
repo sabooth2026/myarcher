@@ -8,6 +8,8 @@ const BE = "https://resultsapi.herokuapp.com";
 export const COLS = ["Tournament", "Year", "Start", "End", "Location", "Round", "Archer", "Category", "Place", "Of", "Score", "Xs / inner", "10s", "Arrows", "Round scores", "Round max"];
 // A saved row: [round, archer, category, place, of, score, xs, 10s, arrows, round scores, round max]
 const setting = (n) => /indoor|vegas|lancaster/i.test(n) ? "Indoor" : "Outdoor";
+// Smaller events often don't say, so the winter months count as indoor. The admin can change it before saving.
+const guess = (n, d) => /outdoor|field|target nationals|usat #/i.test(n) ? "Outdoor" : setting(n) === "Indoor" || /11|12|01|02|03/.test(d.slice(5, 7)) ? "Indoor" : "Outdoor";
 const ord = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
 
 /* ---------- Reading a file ---------- */
@@ -91,8 +93,18 @@ export async function fromLink(link, say = () => {}) {
   }
   if (!rows.some((r) => r[5])) throw "There are no scores on that tournament yet.";
   const name = clean(tour.tournament_name), day = (v) => String(v || "").slice(0, 10);
-  return [{ id: "b-" + id, name, start: day(tour.start_date), end: day(tour.end_date), location: clean(tour.location), setting: setting(name), source: "betweenends", link: `https://www.betweenends.com/tournament/${id}`, rows }];
+  return [{ id: "b-" + id, name, start: day(tour.start_date), end: day(tour.end_date), location: clean(tour.location), setting: guess(name, day(tour.start_date)), source: "betweenends", link: `https://www.betweenends.com/tournament/${id}`, rows }];
 }
+
+// Every tournament BetweenEnds lists, newest first. Read once per visit.
+let listed = null;
+export async function betweenEnds() {
+  if (!listed) listed = (await get("/tournaments")).filter((t) => t.id && t.tournament_name).map((t) => ({ id: String(t.id), name: clean(t.tournament_name), start: String(t.start_date || "").slice(0, 10), location: clean(t.location) })).sort((a, b) => b.start.localeCompare(a.start));
+  return listed;
+}
+// Every word has to be in the name, place or date.
+export const matches = (t, q) => { const all = [t.name, t.location, t.start, t.start ? new Date(t.start + "T12:00").toLocaleDateString("en-US", { month: "long" }) : ""].join(" ").toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => all.includes(w)); };
+export const savedAs = (t, have) => have.find((h) => h.id === "b-" + t.id) || have.find((h) => norm(h.name) === norm(t.name) && h.start === t.start);
 
 /* ---------- Building the lookup ---------- */
 const isTeam = (r) => r[1].includes("["), namesIn = (r) => isTeam(r) ? r[1].replace(/^[^[]*\[|\].*$/gs, "").split("&") : [r[1]], repeat = (r) => /^final placings|finals rankings|team/i.test(r[0]);
