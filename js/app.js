@@ -2,7 +2,7 @@ import { fb, READY, SAMPLE } from "./fb.js";
 import * as S from "./store.js";
 import { $, html, raw, clean, norm, today, nice, parse, ageOn, divisionOf, place, field, STATES, BOWS, PINS } from "./util.js";
 const root = $("#app");
-let user = null, fam = null, fams = [], invites = [], kid = 0, tab = "home", busy = false, edit = null, group = "", flash = "", found = null, signMode = "create", sure = "";
+let admin = false, user = null, fam = null, fams = [], invites = [], kid = 0, tab = "home", busy = false, edit = null, group = "", flash = "", found = null, signMode = "create", sure = "";
 const K = () => fam.kids[kid], owner = () => fam.me.role === "owner", locked = () => fam.status !== "ok" || (K() && K().status !== "ok");
 const show = (h) => { root.innerHTML = h; };
 const msgOf = (e) => ({
@@ -53,7 +53,7 @@ function frame(body) {
   const k = K();
   return html`${SAMPLE && html`<p class="sample">This is a sample with made-up people. Nothing here is saved. <a href="app.html">Start your own</a></p>`}
   <header class="hero"><svg aria-hidden="true" viewBox="0 0 240 240"><circle cx="120" cy="120" r="119" fill="#0B4F8C"/><circle cx="120" cy="120" r="94" fill="#3F9BE0"/><circle cx="120" cy="120" r="70" fill="#E4432F"/><circle cx="120" cy="120" r="44" fill="#FFC72C"/></svg>
-    <div class="wrap"><div class="bar"><a class="logo" href="index.html">MyArcher</a><nav class="top" aria-label="Main">${TABS.map(([v, l]) => html`<button data-act="tab" data-v="${v}" ${raw(tab === v ? 'aria-current="page"' : "")}>${l}</button>`)}</nav></div>
+    <div class="wrap"><div class="bar"><a class="logo" href="index.html">MyArcher</a><nav class="top" aria-label="Main">${TABS.map(([v, l]) => html`<button data-act="tab" data-v="${v}" ${raw(tab === v ? 'aria-current="page"' : "")}>${l}</button>`)}</nav>${admin && html`<a class="adminlink" href="admin.html${SAMPLE ? "?sample=admin" : ""}">Admin</a>`}</div>
     ${(fam.kids.length > 1 || fams.length > 1) && html`<div class="kids" role="group" aria-label="Choose an archer">${fam.kids.map((x, i) => html`<button data-act="kid" data-v="${i}" aria-pressed="${i === kid}">${x.first}</button>`)}${fams.length > 1 && fams.filter((f) => f.id !== fam.id).map((f) => html`<button data-act="fam" data-v="${f.id}">${f.ownerName}'s family</button>`)}</div>`}
     ${k ? html`<h1>${k.first} ${k.last}</h1><p>${divisionOf(k)}, ${k.state}</p>${stats(k)}` : html`<h1>Your family</h1>`}</div></header>
   <main class="wrap body">${flash && html`<p class="flash" role="status">${flash}</p>`}${fam.status !== "ok" && tab !== "home" && html`<p class="flash warn">Your account is under review, so adding is paused. <button class="link" data-act="tab" data-v="home">See why</button></p>`}${body}</main>
@@ -146,7 +146,7 @@ async function start() {
   if (!user) return signView();
   if (!user.emailVerified) return verifyView();
   show(html`<p class="loading">Loading…</p>`);
-  [fams, invites] = await Promise.all([S.myFamilies(user), S.invitesFor(user)]);
+  [fams, invites, admin] = await Promise.all([S.myFamilies(user), S.invitesFor(user), S.amAdmin(user).catch(() => false)]);
   if (invites.length && !start.skip) return inviteView();
   if (!fams.length) return permitView();
   fam = { id: (fams.find((f) => f.id === start.fid) || fams[0]).id };
