@@ -52,6 +52,11 @@ await t("nobody can make themselves admin", assertFails(setDoc(doc(ann, "admins/
 await t("visitor sends a message", assertSucceeds(setDoc(doc(out, "contact/m1"), { name: "V", email: "v@example.com", topic: "Hi", message: "Hello", uid: "", done: false, at: serverTimestamp() }))); await t("families can't read messages", assertFails(getDoc(doc(ann, "contact/m1"))));
 await t("claim can't be released while the archer stays", assertFails(deleteDoc(doc(ann, "claims", key("Al", "oneil", "2016-01-01")))));
 await t("delete an archer and release the claim", assertSucceeds((() => { const b = writeBatch(ann); b.delete(doc(ann, "families/ann/archers/a2")); b.delete(doc(ann, "claims", key("Al", "oneil", "2016-01-01"))); return b.commit(); })()));
+// Outdoor distance
+const far = (x) => setDoc(doc(ann, "families/ann/archers/a1/scores/d1"), score("ann", { setting: "Outdoor", ...x }));
+await t("save an outdoor distance", assertSucceeds(far({ dist: 40 }))); await t("change it", assertSucceeds(far({ dist: 60 }))); await t("clear it", assertSucceeds(far({})));
+for (const [n, x] of [["text", { dist: "40" }], ["too far", { dist: 500 }], ["zero", { dist: 0 }], ["part meter", { dist: 40.5 }], ["indoor", { dist: 18, setting: "Indoor" }]]) await t(`distance refused: ${n}`, assertFails(far(x)));
+await t("another family can't add one", assertFails(setDoc(doc(bob, "families/ann/archers/a1/scores/d1"), score("bob", { setting: "Outdoor", dist: 40 }))));
 // Saved tournament results
 const rk = (x) => createHash("sha256").update(norm(x)).digest("hex"), jo = rk("JoO'Neil");
 await env.withSecurityRulesDisabled(async (c) => { const d = c.firestore(); await setDoc(doc(d, "tournaments/t1"), { name: "T" }); await setDoc(doc(d, "tournaments/t1/parts/000"), { rows: "[]" }); await setDoc(doc(d, "results", jo), { t: {} }); await setDoc(doc(d, "results", rk("Bob Kid")), { t: {} }); await updateDoc(doc(d, "families/ann"), { status: "ok" }); });

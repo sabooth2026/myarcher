@@ -122,7 +122,8 @@ service cloud.firestore {
             || (src(request.resource.data) == sid && getAfter(takenPath(sid)).data == { 'fid': fid, 'aid': aid }));
           allow update: if okScore() && src(resource.data) == '' && src(request.resource.data) == '';
           function okScore() { return canWrite()
-            && request.resource.data.keys().hasOnly(['kind', 'name', 'date', 'division', 'setting', 'per', 'rounds', 'total', 'xs', 'place', 'of', 'link', 'by', 'at', 'src'])
+            && request.resource.data.keys().hasOnly(['kind', 'name', 'date', 'division', 'setting', 'per', 'rounds', 'total', 'xs', 'place', 'of', 'link', 'by', 'at', 'src', 'dist'])
+            && (!('dist' in request.resource.data) || (request.resource.data.setting == 'Outdoor' && request.resource.data.dist is int && request.resource.data.dist >= 5 && request.resource.data.dist <= 100))
             && request.resource.data.kind in ['tournament', 'practice'] && str(request.resource.data.name, 1, 120)
             && ymd(request.resource.data.date) && str(request.resource.data.division, 0, 60)
             && request.resource.data.setting in ['Indoor', 'Outdoor'] && request.resource.data.per is int

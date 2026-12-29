@@ -107,6 +107,7 @@ function scoreForm(kind) {
   return html`<form class="box" data-form="score" data-kind="${kind}"><h2>${e ? "Edit" : T ? "Add a tournament" : "Log practice"}</h2>
     ${T ? field("name", "Tournament name", { value: v.name || "", attrs: 'maxlength="120"' }) : ""}
     <div class="two">${field("date", "Date", { type: "date", value: v.date, attrs: `max="${today()}"` })}${field("setting", "Season", { opts: ["Indoor", "Outdoor"], value: v.setting })}</div>
+    <div data-dist ${raw(v.setting === "Outdoor" ? "" : "hidden")}>${field("dist", "Distance in meters (optional)", { type: "number", value: v.dist || (!e && !T && k.scores.find((s) => s.kind === "practice" && s.dist)?.dist) || "", attrs: 'inputmode="numeric" min="5" max="100"', hint: T ? "Leave it blank to use USA Archery's distance for this division, if there is one." : "Shows above the score on the chart." })}</div>
     <div class="two">${field("per", "Each round is out of", { opts: PERS, value: known ? v.per : 0 })}<div data-other ${raw(known ? "hidden" : "")}>${field("other", "Highest possible score", { type: "number", value: known ? "" : v.per, attrs: 'inputmode="numeric" min="10" max="1440"' })}</div></div>
     <div class="rounds" data-rounds>${Array.from({ length: n }, (_, i) => field("r" + (i + 1), "Round " + (i + 1) + (i ? " (optional)" : ""), { type: "number", value: v.rounds[i] ?? "", attrs: 'inputmode="numeric" min="0"' }))}</div>
     <button type="button" class="link" data-act="moreround">Add another round</button>
@@ -192,7 +193,8 @@ const FORMS = {
     if (!rounds.length) throw "Enter at least one round score."; if (rounds.some((r) => !(r >= 0 && r <= per))) throw `Each round has to be from 0 to ${per}.`; if (link && !/^https?:\/\/.+/.test(link)) throw "The link has to start with https://";
     const pl = num("place"), of = num("of"); if (pl && of && pl > of) throw "The place can't be higher than the number of archers.";
     for (const x of [num("xs"), pl, of]) if (x != null && !(x >= 0 && x <= 999)) throw "Check the Xs and place.";
-    await S.saveScore(user, fam.id, K().id, { kind: f.dataset.kind, name, date: v.date.value, division: T ? clean(v.division.value) : divisionOf(K()), setting: v.setting.value, per, rounds, total: rounds.reduce((a, b) => a + b, 0), xs: num("xs"), place: pl, of, link }, edit && edit.t === "score" ? edit.s.id : null);
+    const dist = v.setting.value === "Outdoor" && v.dist.value !== "" ? +v.dist.value : 0; if (dist && !(Number.isInteger(dist) && dist >= 5 && dist <= 100) || (v.setting.value === "Outdoor" && v.dist.value === "0")) throw "Enter the distance as a whole number of meters, from 5 to 100.";
+    await S.saveScore(user, fam.id, K().id, { ...(dist && { dist }), kind: f.dataset.kind, name, date: v.date.value, division: T ? clean(v.division.value) : divisionOf(K()), setting: v.setting.value, per, rounds, total: rounds.reduce((a, b) => a + b, 0), xs: num("xs"), place: pl, of, link }, edit && edit.t === "score" ? edit.s.id : null);
     const g = K().goal, hit = g.score && g.per === per && Math.max(...rounds) >= g.score && bestOf(K(), per) < g.score;
     await reload(hit ? `Saved. ${K().first} reached the goal of ${g.score}!` : "Score saved.");
   },
@@ -250,7 +252,7 @@ root.addEventListener("change", (e) => {
 });
 root.addEventListener("input", (e) => {
   const f = e.target.closest("[data-form=score]"); if (!f) return;
-  $("[data-other]", f).hidden = f.elements.per.value !== "0";
+  $("[data-other]", f).hidden = f.elements.per.value !== "0"; $("[data-dist]", f).hidden = f.elements.setting.value !== "Outdoor";
   $("[data-total]", f).textContent = [...f.querySelectorAll("[data-rounds] input")].reduce((a, i) => a + (int(i.value) || 0), 0);
 });
 // Coming back to a sign-up step that was finished in another tab: move on to the family.
