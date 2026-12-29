@@ -162,7 +162,10 @@ const FORMS = {
   async accept(f) { const n = clean(f.elements.name.value); if (!n) throw "Enter your name."; const i = invites.find((x) => x.id === f.dataset.id); await S.acceptInvite(user, i, n); start.fid = i.fid; await start(); },
   async permit(f) {
     const n = clean(f.elements.name ? f.elements.name.value : user.displayName); if (!n) throw "Enter your name.";
-    if (!f.elements.a.checked || !f.elements.b.checked) throw "Check both boxes to continue."; await S.createFamily(user, n.slice(0, 80)); await start();
+    if (!f.elements.a.checked || !f.elements.b.checked) throw "Check both boxes to continue.";
+    // The family may already exist if sign-up was finished in another tab.
+    if (!(await S.myFamilies(user)).some((x) => x.id === user.uid)) await S.createFamily(user, n.slice(0, 80));
+    start.fid = user.uid; await start();
   },
   async archer(f) {
     const v = f.elements, a = { first: clean(v.first.value), last: clean(v.last.value), birthday: v.birthday.value, state: v.state.value, bow: v.bow.value, nums: nums(v) };
@@ -231,6 +234,11 @@ root.addEventListener("input", (e) => {
   const f = e.target.closest("[data-form=score]"); if (!f) return;
   $("[data-other]", f).hidden = f.elements.per.value !== "0";
   $("[data-total]", f).textContent = [...f.querySelectorAll("[data-rounds] input")].reduce((a, i) => a + (int(i.value) || 0), 0);
+});
+// Coming back to a sign-up step that was finished in another tab: move on to the family.
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden || busy || !user || !user.emailVerified || !$("[data-form=permit], [data-form=archer]", root) || $("[data-act=tab]", root)) return;
+  try { const f = await S.myFamilies(user), now = f.find((x) => x.id === user.uid); if (now && (!fam || (await S.loadFamily(user, now.id)).kids.length)) { start.fid = now.id; await start(); } } catch (e) { console.error(e); }
 });
 if (new URLSearchParams(location.search).get("go") === "in") signMode = "in";
 if (!READY) show(html`<div class="narrow"><h1>Opening soon</h1><p class="lead">Sign-up isn't open yet. You can look around the sample profile while we finish.</p><a class="btn gold" href="app.html?sample">See the sample profile</a></div>`);
