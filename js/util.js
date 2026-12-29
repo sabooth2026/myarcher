@@ -4,8 +4,10 @@ class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 const out = (v) => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(out).join("") : v === false || v == null ? "" : esc(v);
 // html`...` escapes everything that is put in it, except other html`...` pieces.
 export const html = (t, ...v) => new Raw(t.reduce((a, s, i) => a + s + (i < v.length ? out(v[i]) : ""), ""));
-export const norm = (s) => String(s).toLowerCase().replace(/[\s\p{P}]+/gu, "");
-export const clean = (s) => String(s ?? "").trim().replace(/\s+/g, " ");
+// Ignores capitals, accents, spaces and punctuation. Must match norm() in firestore.rules.
+const FOLD = {"a": "ÀÁÂÃÄÅĀĂĄàáâãäåāăą", "c": "ÇĆČçćč", "d": "ĎĐďđ", "e": "ÈÉÊËĒĖĘĚèéêëēėęě", "g": "ĞğĢģ", "i": "ÌÍÎÏĪĮİìíîïīįı", "l": "ŁłĽľ", "n": "ÑŃŇñńň", "o": "ÒÓÔÕÖØŌŐòóôõöøōő", "r": "ŘřŔŕ", "s": "ŚŠŞȘśšşș", "t": "ŤŢȚťţț", "u": "ÙÚÛÜŪŮŰùúûüūůű", "y": "ÝŸýÿ", "z": "ŹŻŽźżž"};
+export const norm = (s) => Object.entries(FOLD).reduce((t, [to, from]) => t.replace(new RegExp(`[${from}]`, "g"), to), String(s)).replace(/[A-Z]/g, (c) => c.toLowerCase()).replace(/[\s\p{P}]+/gu, "");
+export const clean = (s) => String(s ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
 export async function claimKey(first, last, birthday) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${norm(first)}|${norm(last)}|${birthday}`));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");

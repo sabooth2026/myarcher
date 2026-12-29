@@ -5,7 +5,8 @@ import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebas
 import { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, query, where, serverTimestamp } from "firebase/firestore";
 const env = await initializeTestEnvironment({ projectId: "demo-myarcher", firestore: { rules: readFileSync("firestore.rules", "utf8"), host: "127.0.0.1", port: 8080 } });
 const as = (u, v = true) => env.authenticatedContext(u, { email: `${u}@example.com`, email_verified: v }).firestore();
-const norm = (s) => s.toLowerCase().replace(/[\s\p{P}]+/gu, ""), key = (f, l, b) => createHash("sha256").update(`${norm(f)}|${norm(l)}|${b}`).digest("hex");
+import { norm } from "../js/util.js";
+const key = (f, l, b) => createHash("sha256").update(`${norm(f)}|${norm(l)}|${b}`).digest("hex");
 let bad = 0; const t = async (n, p) => { try { await p; console.log("PASS", n); } catch (e) { bad++; console.log("FAIL", n, e.message); } };
 const family = (db, u, x = {}) => { const b = writeBatch(db), s = serverTimestamp(); b.set(doc(db, "families", u), { ownerName: u, ownerEmail: `${u}@example.com`, status: "ok", lastKeys: [], note: "", adminMsg: "", consentAt: s, consentVersion: "1", createdAt: s, ...x }); b.set(doc(db, "families", u, "members", u), { name: u, email: `${u}@example.com`, role: "owner", archerId: "", inviteId: "", joinedAt: s }); return b.commit(); };
 const kid = (f, l, b, x = {}) => ({ first: f, last: l, birthday: b, state: "Texas", bow: "Compound", nums: {}, goal: {}, status: "ok", holdReason: "", claimKey: key(f, l, b), createdAt: serverTimestamp(), ...x });
