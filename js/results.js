@@ -138,14 +138,14 @@ async function commitAll(ops, say, size = 250) {
 // Saves tournaments. The lookup is written in order and its progress is kept, so a load that stops can be finished later.
 export async function save(tours, have, say = () => {}) {
   const skip = await optouts(), load = `${Date.now()}`;
-  for (const t of tours) {
+  for (const [n, t] of tours.entries()) {
     const same = have.find((h) => h.id === t.id) || have.find((h) => norm(h.name) === norm(t.name) && h.start === t.start);
     if (same) t.id = same.id;
     const keep = []; for (const r of t.rows) { let ok = true; if (skip.size) for (const n of namesIn(r)) if (skip.has(await nameKey(n))) ok = false; if (ok) keep.push(r); }
     t.rows = keep;
     const old = same ? await rowsOf(t.id) : [], parts = split(t.rows), s = summary(t);
     t.gone = old.length ? [...(await lookup([{ id: t.id, rows: old }])).keys()] : [];
-    say(`Saving ${t.name}…`);
+    say(`Saving ${t.name}${tours.length > 1 ? ` (${n + 1} of ${tours.length})` : ""}… Keep this page open.`);
     await fb.setDoc(F("tournaments", t.id), { name: t.name, start: t.start, end: t.end, location: t.location, setting: t.setting, source: t.source, link: t.link, rows: s.rows, people: s.people, usable: s.usable, load, at: fb.serverTimestamp() });
     for (const [i, p] of parts.entries()) await fb.setDoc(F("tournaments", t.id, "parts", String(i).padStart(3, "0")), { rows: JSON.stringify(p) });
     for (const p of same ? await list(C("tournaments", t.id, "parts")) : []) if (+p.id >= parts.length) await fb.deleteDoc(F("tournaments", t.id, "parts", p.id));
@@ -164,7 +164,7 @@ async function writeLookup(map, load, from, say) {
     for (const k of part) b.set(F("results", k), { t: Object.fromEntries(Object.entries(map.get(k)).map(([t, l]) => [t, JSON.stringify(l)])) }, { merge: true });
     done += part.length;
     b.set(F("tournaments", "_load-" + load), { name: "", start: "", load: "", done, total });
-    await b.commit(); say(`Saving names: ${done.toLocaleString()} of ${total.toLocaleString()}…`);
+    await b.commit(); say(`Saving names: ${done.toLocaleString()} of ${total.toLocaleString()}… Keep this page open.`);
   }
   await fb.deleteDoc(F("tournaments", "_load-" + load));
 }

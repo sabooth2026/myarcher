@@ -51,7 +51,7 @@ async function load(msg = "") {
 const F = (id) => revs.find((f) => f.id === id);
 const ACTS = {
   page: async (b) => { page = b.dataset.v; flash = ""; ask = ""; if (page === "res" && !tours) { show(html`<p class="loading">Loading…</p>`); tours = await R.tournaments(); } draw(); },
-  save: async () => { const l = ready, count = l.length; ready = null; draw(); say("Saving…"); try { await R.save(l, tours, say); await refresh(count === 1 ? `${l[0].name} is saved. Families can find it now.` : `${count} tournaments are saved. Families can find them now.`); } catch (e) { await R.tournaments().then((t) => { tours = t; }).catch(() => {}); throw e; } },
+  save: async () => { const l = ready, count = l.length; ready = null; draw(); scrollTo(0, 0); say("Saving…"); try { await R.save(l, tours, say); await refresh(count === 1 ? `${l[0].name} is saved. Families can find it now.` : `${count} tournaments are saved. Families can find them now.`); } catch (e) { await R.tournaments().then((t) => { tours = t; }).catch(() => {}); throw e; } },
   cancel: () => { ready = null; flash = ""; draw(); }, all: () => { all = !all; draw(); }, cancelwho: () => { who = null; draw(); },
   resume: async (b) => { await R.resume(tours, b.dataset.v, say); await refresh("The load is finished."); },
   update: async (b) => { const t = T(b.dataset.v); say(`Reading ${t.name}…`); prep(await R.fromLink(t.link, say)); window.scrollTo(0, 0); },
