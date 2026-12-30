@@ -77,14 +77,17 @@ function chart(k) {
   const gs = {}; k.scores.forEach((s) => (gs[`${s.setting}|${s.per}`] ||= []).push(s));
   const keys = Object.keys(gs).sort((a, b) => gs[b].length - gs[a].length); if (!keys.length) return "";
   const g = gs[group] ? group : keys[0], [set, per] = g.split("|"), byDay = {};
-  gs[g].forEach((s) => { const d = distanceOf(s), p = byDay[`${s.date}|${d}`] ||= [s.date, 0, d]; p[1] = Math.max(p[1], ...s.rounds); });
-  const pts = Object.values(byDay).sort((a, b) => a[0].localeCompare(b[0]) || a[2] - b[2]).slice(-8), far = pts.some((p) => p[2]), yr = (i) => pts[i][0].slice(0, 4), years = yr(0) !== yr(pts.length - 1), v = pts.map((p) => p[1]), lo = Math.min(...v), hi = Math.max(...v), pad = Math.max(3, (hi - lo) * .15);
+  gs[g].forEach((s) => { const d = distanceOf(s), p = byDay[`${s.date}|${d}`] ||= [s.date, -1, d, s], m = Math.max(...s.rounds); if (m > p[1]) { p[1] = m; p[3] = s; } });
+  const pts = Object.values(byDay).sort((a, b) => a[0].localeCompare(b[0]) || a[2] - b[2]).slice(-8), last = pts[pts.length - 1], far = pts.some((p) => p[2]), yr = (i) => pts[i][0].slice(0, 4), years = yr(0) !== yr(pts.length - 1), v = pts.map((p) => p[1]), lo = Math.min(...v), hi = Math.max(...v), pad = Math.max(3, (hi - lo) * .15);
   const X = (i) => pts.length === 1 ? 50 : 6 + i * 88 / (pts.length - 1), Yy = (n) => 78 - (n - lo + pad) / (hi - lo + 2 * pad) * 62;
-  return html`<section class="chart"><h2>${set} rounds, out of ${per}</h2><p>Best round each day${pts.length === 8 ? ", last 8 days shot" : ""}. Practice and tournaments share one chart.${far && " The distance is above each score."}</p>
+  return html`<section class="chart"><h2>${set} rounds, out of ${per}</h2><p>Best round each day${pts.length === 8 ? ", last 8 days shot" : ""}. Tap a score to see the tournament.</p>
     ${keys.length > 1 && html`<div class="pick" role="group" aria-label="Choose a chart">${keys.map((x) => html`<button data-act="group" data-v="${x}" aria-pressed="${x === g}">${x.replace("|", " ")}</button>`)}</div>`}
-    <div class="plot${far ? " far" : ""}${years ? " years" : ""}" role="img" aria-label="${pts.map((p) => `${nice(p[0])}: ${p[1]}${p[2] ? ` at ${p[2]} meters` : ""}`).join("; ")}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((p, i) => `${X(i)},${Yy(p[1])}`).join(" ")}" fill="none" stroke="#FFC72C" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>
-    ${pts.map((p, i) => html`<i style="left:${X(i)}%;top:${Yy(p[1])}%"></i><b style="left:${X(i)}%;top:${Yy(p[1])}%">${p[2] > 0 && html`<em>${p[2]}m</em>`}${p[1]}</b><span style="left:${X(i)}%">${nice(p[0], { month: "numeric", day: "numeric" })}${years && (!i || yr(i) !== yr(i - 1)) && html`<em>${yr(i)}</em>`}</span>`)}</div></section>`;
+    <div class="plot${far ? " far" : ""}${years ? " years" : ""}" role="group" aria-label="Scores, oldest first"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((p, i) => `${X(i)},${Yy(p[1])}`).join(" ")}" fill="none" stroke="#FFC72C" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>
+    ${pts.map((p, i) => html`<button type="button" data-dot data-name="${p[3].name}" data-sub="${about(p)}" data-score="${p[1]}" aria-pressed="${i === pts.length - 1}" aria-label="${p[1]}, ${p[3].name}, ${about(p)}" style="left:${X(i)}%;top:${Yy(p[1])}%;width:${pts.length > 1 ? `min(56px, ${88 / (pts.length - 1)}%)` : "56px"}"><b>${p[2] > 0 && html`<em>${p[2]}m</em>`}${p[1]}</b><i></i></button><span style="left:${X(i)}%">${nice(p[0], { month: "numeric", day: "numeric" })}${years && (!i || yr(i) !== yr(i - 1)) && html`<em>${yr(i)}</em>`}</span>`)}</div>
+    <div class="dotcard" data-dotcard aria-live="polite" aria-atomic="true"><div><b>${last[3].name}</b><span>${about(last)}</span></div><strong>${last[1]}</strong></div></section>`;
 }
+const about = (p) => [nice(p[0]), p[2] ? `${p[2]}m` : "", p[3].kind === "tournament" ? p[3].division : ""].filter(Boolean).join(", ");
+const dot = (e) => { const b = e.target.closest("[data-dot]"), c = $("[data-dotcard]"); if (!b || !c || b.getAttribute("aria-pressed") === "true") return; b.parentElement.querySelectorAll("[data-dot]").forEach((x) => x.setAttribute("aria-pressed", x === b)); $("b", c).textContent = b.dataset.name; $("span", c).textContent = b.dataset.sub; $("strong", c).textContent = b.dataset.score; };
 function reviewBox() {
   const held = fam.kids.filter((k) => k.status === "hold"), name = held.some((k) => k.holdReason === "name"), who = held.map((k) => k.first).join(" and ");
   return html`<section class="box gold"><h2>We are checking your account</h2><p>${name ? "You added an archer with a different last name, so we need a quick look." : "We need a quick look at the archer you just added."} You can still see everything you have saved. New archers and scores are paused until we finish.</p>
@@ -245,6 +248,7 @@ async function run(fn, box) {
   try { await fn(); } catch (e) { fail(e, box); } finally { busy = false; root.classList.remove("busy"); }
 }
 root.addEventListener("submit", (e) => { e.preventDefault(); const f = e.target; const p = $(".error", f); if (p) p.hidden = true; run(() => FORMS[f.dataset.form](f), f); });
+["click", "focusin", "pointerover"].forEach((t) => root.addEventListener(t, dot));
 root.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) run(() => ACTS[b.dataset.act](b), b.closest("form")); });
 root.addEventListener("change", (e) => {
   const f = e.target.closest("[data-form=found]"), b = f && $("[data-addbtn]", f); if (!b) return;
